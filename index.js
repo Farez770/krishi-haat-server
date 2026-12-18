@@ -51,13 +51,13 @@ export async function connectToMongoDB() {
   }
 }
 
-// function databaseReady(res) {
-//   if (!db) {
-//     res.status(503).json({ message: "Database is not connected yet." });
-//     return false;
-//   }
-//   return true;
-// }
+function databaseReady(res) {
+  if (!db) {
+    res.status(503).json({ message: "Database is not connected yet." });
+    return false;
+  }
+  return true;
+}
 
 // Step 1: Read "Authorization: Bearer <token>".
 // Step 2: Verify the JWT signature using the JWKS public keys.
@@ -134,149 +134,149 @@ app.get("/health", (req, res) => {
 });
 
 // Admin: list operators who are still waiting for verification.
-// app.get(
-//   "/admin/operators/pending",
-//   requireAuth,
-//   requireAdmin,
-//   async (req, res) => {
-//     if (!databaseReady(res)) return;
+app.get(
+  "/admin/operators/pending",
+  requireAuth,
+  requireAdmin,
+  async (req, res) => {
+    if (!databaseReady(res)) return;
 
-//     try {
-//       const operators = await db
-//         .collection("user")
-//         .find({ role: "operator", isVerified: { $ne: true } })
-//         .project({
-//           name: 1,
-//           email: 1,
-//           phone: 1,
-//           district: 1,
-//           farmName: 1,
-//           createdAt: 1,
-//         })
-//         .sort({ createdAt: 1 })
-//         .toArray();
+    try {
+      const operators = await db
+        .collection("user")
+        .find({ role: "operator", isVerified: { $ne: true } })
+        .project({
+          name: 1,
+          email: 1,
+          phone: 1,
+          district: 1,
+          farmName: 1,
+          createdAt: 1,
+        })
+        .sort({ createdAt: 1 })
+        .toArray();
 
-//       res.json(
-//         operators.map((operator) => ({
-//           ...operator,
-//           _id: operator._id.toString(),
-//         })),
-//       );
-//     } catch (error) {
-//       console.dir(error);
-//       res.status(500).json({ message: "Could not load pending operators." });
-//     }
-//   },
-// );
+      res.json(
+        operators.map((operator) => ({
+          ...operator,
+          _id: operator._id.toString(),
+        })),
+      );
+    } catch (error) {
+      console.dir(error);
+      res.status(500).json({ message: "Could not load pending operators." });
+    }
+  },
+);
 
 // Admin: mark an operator as verified.
-// app.patch(
-//   "/admin/operators/:id/verify",
-//   requireAuth,
-//   requireAdmin,
-//   async (req, res) => {
-//     if (!databaseReady(res)) return;
+app.patch(
+  "/admin/operators/:id/verify",
+  requireAuth,
+  requireAdmin,
+  async (req, res) => {
+    if (!databaseReady(res)) return;
 
-//     const { id } = req.params;
+    const { id } = req.params;
 
-//     if (!ObjectId.isValid(id)) {
-//       return res.status(400).json({ message: "Invalid operator id." });
-//     }
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({ message: "Invalid operator id." });
+    }
 
-//     try {
-//       const operator = await db
-//         .collection("user")
-//         .findOneAndUpdate(
-//           { _id: new ObjectId(id), role: "operator" },
-//           { $set: { isVerified: true, updatedAt: new Date() } },
-//           { returnDocument: "after" },
-//         );
+    try {
+      const operator = await db
+        .collection("user")
+        .findOneAndUpdate(
+          { _id: new ObjectId(id), role: "operator" },
+          { $set: { isVerified: true, updatedAt: new Date() } },
+          { returnDocument: "after" },
+        );
 
-//       if (!operator) {
-//         return res.status(404).json({ message: "Operator not found." });
-//       }
+      if (!operator) {
+        return res.status(404).json({ message: "Operator not found." });
+      }
 
-//       res.json({
-//         message: "Operator verified successfully.",
-//         operator: { ...operator, _id: operator._id.toString() },
-//       });
-//     } catch (error) {
-//       console.dir(error);
-//       res.status(500).json({ message: "Could not verify the operator." });
-//     }
-//   },
-// );
+      res.json({
+        message: "Operator verified successfully.",
+        operator: { ...operator, _id: operator._id.toString() },
+      });
+    } catch (error) {
+      console.dir(error);
+      res.status(500).json({ message: "Could not verify the operator." });
+    }
+  },
+);
 
 // Operators can create batches only after an admin verifies them.
-// app.post("/batches", requireAuth, async (req, res) => {
-//   if (!databaseReady(res)) return;
+app.post("/batches", requireAuth, async (req, res) => {
+  if (!databaseReady(res)) return;
 
-//   if (req.user.role !== "operator") {
-//     return res
-//       .status(403)
-//       .json({ message: "Only operator accounts can create batches." });
-//   }
+  if (req.user.role !== "operator") {
+    return res
+      .status(403)
+      .json({ message: "Only operator accounts can create batches." });
+  }
 
-//   if (!req.user.isVerified) {
-//     return res.status(403).json({
-//       message:
-//         "Your account is waiting for admin verification. You can create batches after you are verified.",
-//     });
-//   }
+  if (!req.user.isVerified) {
+    return res.status(403).json({
+      message:
+        "Your account is waiting for admin verification. You can create batches after you are verified.",
+    });
+  }
 
-//   const body = req.body || {};
-//   const cropName = String(body.cropName || "").trim();
-//   const category = String(body.category || "").trim();
-//   const unit = String(body.unit || "").trim();
-//   const quantity = Number(body.quantity);
-//   const price = Number(body.price);
-//   const harvestDate = body.harvestDate ? new Date(body.harvestDate) : null;
+  const body = req.body || {};
+  const cropName = String(body.cropName || "").trim();
+  const category = String(body.category || "").trim();
+  const unit = String(body.unit || "").trim();
+  const quantity = Number(body.quantity);
+  const price = Number(body.price);
+  const harvestDate = body.harvestDate ? new Date(body.harvestDate) : null;
 
-//   const isValidDate =
-//     harvestDate instanceof Date && !Number.isNaN(harvestDate.getTime());
+  const isValidDate =
+    harvestDate instanceof Date && !Number.isNaN(harvestDate.getTime());
 
-//   if (
-//     !cropName ||
-//     !category ||
-//     !unit ||
-//     !Number.isFinite(quantity) ||
-//     quantity <= 0 ||
-//     !Number.isFinite(price) ||
-//     price <= 0 ||
-//     !isValidDate
-//   ) {
-//     return res
-//       .status(400)
-//       .json({ message: "Please provide valid batch information." });
-//   }
+  if (
+    !cropName ||
+    !category ||
+    !unit ||
+    !Number.isFinite(quantity) ||
+    quantity <= 0 ||
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    !isValidDate
+  ) {
+    return res
+      .status(400)
+      .json({ message: "Please provide valid batch information." });
+  }
 
-//   try {
-//     const batch = {
-//       cropName,
-//       category,
-//       quantity,
-//       unit,
-//       price,
-//       harvestDate,
-//       operatorId: req.user.id,
-//       operatorName: req.user.name,
-//       farmName: req.user.farmName,
-//       district: req.user.district,
-//       status: "open",
-//       createdAt: new Date(),
-//     };
+  try {
+    const batch = {
+      cropName,
+      category,
+      quantity,
+      unit,
+      price,
+      harvestDate,
+      operatorId: req.user.id,
+      operatorName: req.user.name,
+      farmName: req.user.farmName,
+      district: req.user.district,
+      status: "open",
+      createdAt: new Date(),
+    };
 
-//     const result = await db.collection("batches").insertOne(batch);
+    const result = await db.collection("batches").insertOne(batch);
 
-//     res.status(201).json({
-//       message: "Harvest batch created successfully.",
-//       batch: { ...batch, _id: result.insertedId.toString() },
-//     });
-//   } catch (error) {
-//     console.dir(error);
-//     res.status(500).json({ message: "Could not create the harvest batch." });
-//   }
-// });
+    res.status(201).json({
+      message: "Harvest batch created successfully.",
+      batch: { ...batch, _id: result.insertedId.toString() },
+    });
+  } catch (error) {
+    console.dir(error);
+    res.status(500).json({ message: "Could not create the harvest batch." });
+  }
+});
 
 async function startServer() {
   await connectToMongoDB();
