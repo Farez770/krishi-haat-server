@@ -1,25 +1,22 @@
-import { ObjectId } from "mongodb";
-import { getDb } from "../../config/database.js";
+import mongoose from "mongoose";
+import { isDatabaseConnected } from "../../config/database.js";
+import User from "../users/user.model.js";
 import { AppError } from "../../utils/AppError.js";
 
 // Return operators where isVerified is not true yet.
 export async function getPendingOperators() {
-  const db = getDb();
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
 
   try {
-    const operators = await db
-      .collection("user")
-      .find({ role: "operator", isVerified: { $ne: true } })
-      .project({
-        name: 1,
-        email: 1,
-        phone: 1,
-        district: 1,
-        farmName: 1,
-        createdAt: 1,
-      })
+    const operators = await User.find({
+      role: "operator",
+      isVerified: { $ne: true },
+    })
+      .select("name email phone district farmName createdAt")
       .sort({ createdAt: 1 })
-      .toArray();
+      .lean();
 
     // Convert ObjectId to string so the JSON response stays the same.
     return operators.map((operator) => ({
@@ -27,25 +24,27 @@ export async function getPendingOperators() {
       _id: operator._id.toString(),
     }));
   } catch (error) {
-    console.dir(error);
+    console.error("Could not load pending operators:", error.name);
     throw new AppError(500, "Could not load pending operators.");
   }
 }
 
 // Set isVerified to true for one operator account.
 export async function verifyOperatorById(id) {
-  const db = getDb();
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
 
-  if (!ObjectId.isValid(id)) {
+  if (!mongoose.isValidObjectId(id)) {
     throw new AppError(400, "Invalid operator id.");
   }
 
   try {
-    const operator = await db.collection("user").findOneAndUpdate(
-      { _id: new ObjectId(id), role: "operator" },
+    const operator = await User.findOneAndUpdate(
+      { _id: id, role: "operator" },
       { $set: { isVerified: true, updatedAt: new Date() } },
-      { returnDocument: "after" },
-    );
+      { new: true },
+    ).lean();
 
     if (!operator) {
       throw new AppError(404, "Operator not found.");
@@ -56,7 +55,7 @@ export async function verifyOperatorById(id) {
     // 404 is an expected error, so send it back unchanged.
     if (error instanceof AppError) throw error;
 
-    console.dir(error);
+    console.error("Could not verify the operator:", error.name);
     throw new AppError(500, "Could not verify the operator.");
   }
 }

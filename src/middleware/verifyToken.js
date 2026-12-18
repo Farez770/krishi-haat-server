@@ -1,7 +1,8 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { ObjectId } from "mongodb";
+import mongoose from "mongoose";
 import { AUTH_URL } from "../config/env.js";
-import { getDb, isDatabaseConnected } from "../config/database.js";
+import { isDatabaseConnected } from "../config/database.js";
+import User from "../modules/users/user.model.js";
 
 // Public keys from BetterAuth's JWKS endpoint.
 // They are used to check that a JWT token is real (not fake).
@@ -11,7 +12,8 @@ const JWKS = createRemoteJWKSet(new URL("/api/auth/jwks", AUTH_URL));
 // verifyToken runs before every protected route.
 // Step 1: Read "Authorization: Bearer <token>".
 // Step 2: Verify the JWT signature, issuer and audience using JWKS.
-// Step 3: Load the fresh user from MongoDB so role and isVerified are current.
+// Step 3: Load the fresh user with the Mongoose User model so role and
+//         isVerified always come from MongoDB.
 export async function verifyToken(req, res, next) {
   const authHeader = req.headers.authorization || "";
 
@@ -47,14 +49,13 @@ export async function verifyToken(req, res, next) {
 
   const userId = typeof payload.sub === "string" ? payload.sub : "";
 
-  if (!ObjectId.isValid(userId)) {
+  if (!mongoose.isValidObjectId(userId)) {
     return res.status(401).json({ message: "Invalid login token." });
   }
 
   try {
-    const user = await getDb()
-      .collection("user")
-      .findOne({ _id: new ObjectId(userId) });
+    // lean() returns a plain object with the existing database fields.
+    const user = await User.findById(userId).lean();
 
     if (!user) {
       return res

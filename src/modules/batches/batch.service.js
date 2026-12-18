@@ -1,10 +1,14 @@
-import { getDb } from "../../config/database.js";
+import mongoose from "mongoose";
+import { isDatabaseConnected } from "../../config/database.js";
+import Batch from "./batch.model.js";
 import { AppError } from "../../utils/AppError.js";
 
 // Create a harvest batch for the logged-in operator.
 // The controller passes req.user (loaded fresh from MongoDB by verifyToken).
 export async function createBatch(user, body = {}) {
-  const db = getDb();
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
 
   const cropName = String(body.cropName || "").trim();
   const category = String(body.category || "").trim();
@@ -29,7 +33,7 @@ export async function createBatch(user, body = {}) {
     throw new AppError(400, "Please provide valid batch information.");
   }
 
-  const batch = {
+  const batchData = {
     cropName,
     category,
     quantity,
@@ -45,10 +49,21 @@ export async function createBatch(user, body = {}) {
   };
 
   try {
-    const result = await db.collection("batches").insertOne(batch);
-    return { ...batch, _id: result.insertedId.toString() };
+    // Batch.create runs the Mongoose schema validation before inserting.
+    const createdBatch = await Batch.create(batchData);
+    const batch = createdBatch.toObject();
+
+    return { ...batch, _id: batch._id.toString() };
   } catch (error) {
-    console.dir(error);
+    // Keep the existing 400 message for invalid batch data.
+    if (
+      error instanceof mongoose.Error.ValidationError ||
+      error instanceof mongoose.Error.CastError
+    ) {
+      throw new AppError(400, "Please provide valid batch information.");
+    }
+
+    console.error("Could not create the harvest batch:", error.name);
     throw new AppError(500, "Could not create the harvest batch.");
   }
 }
