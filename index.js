@@ -42,6 +42,22 @@ async function startServer() {
     return;
   }
 
+  // Create the crops unique index (idempotent) before accepting requests.
+  try {
+    const { ensureCropIndexes } = await import(
+      "./src/modules/crops/crop.model.js"
+    );
+    await ensureCropIndexes();
+  } catch (error) {
+    console.error("Reason:", error?.name || "Unknown error");
+    stopStartup("the crops indexes could not be initialized.");
+
+    // The database is already connected here, so close it to let the process exit.
+    const { default: mongoose } = await import("mongoose");
+    await mongoose.disconnect().catch(() => {});
+    return;
+  }
+
   app.listen(PORT, () => {
     console.log(`KrishiHaat API listening on port ${PORT}`);
     console.log(`API running at http://localhost:${PORT}`);

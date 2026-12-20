@@ -4,6 +4,7 @@ import { CLIENT_URL } from "./config/env.js";
 import { isDatabaseConnected } from "./config/database.js";
 import adminRouter from "./modules/admin/admin.route.js";
 import batchRouter from "./modules/batches/batch.route.js";
+import cropRouter from "./modules/crops/crop.route.js";
 import {
   errorHandler,
   notFoundHandler,
@@ -33,6 +34,7 @@ app.get("/health", (req, res) => {
 // Existing endpoints intentionally keep their current paths (no /api prefix).
 app.use("/admin", adminRouter);
 app.use("/batches", batchRouter);
+app.use("/crops", cropRouter);
 
 // Unknown routes and central error handling.
 app.use(notFoundHandler);

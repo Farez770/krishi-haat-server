@@ -6,33 +6,40 @@ import User from "../modules/users/user.model.js";
 
 // Public keys from BetterAuth's JWKS endpoint.
 // They are used to check that a JWT token is real (not fake).
+// BetterAuth's JWT plugin signs tokens with EdDSA (Ed25519 keys) by default,
+// and its JWKS endpoint publishes OKP keys with alg "EdDSA". Only that
+// algorithm is accepted; anything else (RS256, HS256, none, ...) is rejected.
+const ALLOWED_ALGORITHMS = ["EdDSA"];
+
 // createRemoteJWKSet caches the keys, so this is created only once.
 const JWKS = createRemoteJWKSet(new URL("/api/auth/jwks", AUTH_URL));
 
 // verifyToken runs before every protected route.
-// Step 1: Read "Authorization: Bearer <token>".
-// Step 2: Verify the JWT signature, issuer and audience using JWKS.
+// Step 1: Read "Authorization: Bearer <token>" (scheme is case-insensitive).
+// Step 2: Verify the JWT signature, algorithm, issuer, audience and mandatory
+//         claims (sub, exp) using JWKS.
 // Step 3: Load the fresh user with the Mongoose User model so role and
 //         isVerified always come from MongoDB.
 export async function verifyToken(req, res, next) {
   const authHeader = req.headers.authorization || "";
 
-  if (!authHeader.startsWith("Bearer ")) {
+  // Accept "Bearer" in any letter case, with one or more spaces before the token.
+  const bearerMatch = /^Bearer[ \t]+(\S+)$/i.exec(authHeader.trim());
+
+  if (!bearerMatch) {
     return res.status(401).json({ message: "Please log in to continue." });
   }
 
-  const token = authHeader.slice("Bearer ".length).trim();
-
-  if (!token) {
-    return res.status(401).json({ message: "Please log in to continue." });
-  }
+  const token = bearerMatch[1];
 
   let payload;
 
   try {
     const verified = await jwtVerify(token, JWKS, {
+      algorithms: ALLOWED_ALGORITHMS,
       issuer: AUTH_URL,
       audience: AUTH_URL,
+      requiredClaims: ["sub", "exp"],
     });
     payload = verified.payload;
   } catch {
