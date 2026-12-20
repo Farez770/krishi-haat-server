@@ -1,4 +1,6 @@
+# Real environment files contain secrets and must never be committed.
 .env
-.env.example
+.env.*
+!.env.example
 
 node_modules

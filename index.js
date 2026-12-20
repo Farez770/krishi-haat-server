@@ -1,11 +1,46 @@
-import app from "./src/app.js";
-import { connectToMongoDB } from "./src/config/database.js";
-import { PORT } from "./src/config/env.js";
+// This file only validates configuration, connects to MongoDB and starts the
+// Express server. App setup (CORS, routes, middleware) lives in src/app.js.
 
-// This file only connects to MongoDB and starts the Express server.
-// App setup (CORS, routes, middleware) lives in src/app.js.
+function stopStartup(message) {
+  console.error(`KrishiHaat API did not start: ${message}`);
+  process.exitCode = 1;
+}
+
 async function startServer() {
-  await connectToMongoDB();
+  let PORT;
+  let app;
+  let connectToMongoDB;
+
+  try {
+    // Import the configuration first, so an invalid environment stops startup
+    // before Express or Mongoose is loaded. Dynamic imports let this file catch
+    // configuration errors and print a clean message instead of a stack trace.
+    ({ PORT } = await import("./src/config/env.js"));
+    ({ default: app } = await import("./src/app.js"));
+    ({ connectToMongoDB } = await import("./src/config/database.js"));
+  } catch (error) {
+    const isConfigError = error?.name === "EnvironmentError";
+
+    stopStartup(
+      isConfigError
+        ? error.message
+        : "the server could not be loaded because of a configuration problem.",
+    );
+
+    if (!isConfigError) {
+      console.error("Reason:", error?.name || "Unknown error");
+    }
+
+    return;
+  }
+
+  // The API must not listen until the database is ready.
+  try {
+    await connectToMongoDB();
+  } catch {
+    stopStartup("the initial MongoDB connection failed.");
+    return;
+  }
 
   app.listen(PORT, () => {
     console.log(`KrishiHaat API listening on port ${PORT}`);
