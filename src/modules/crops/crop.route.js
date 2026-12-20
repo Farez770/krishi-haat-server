@@ -4,15 +4,20 @@ import { verifyAdmin } from "../../middleware/verifyAdmin.js";
 import { verifyVerifiedOperatorOrAdmin } from "../../middleware/verifyVerifiedOperatorOrAdmin.js";
 import {
   addCrop,
+  editCrop,
   listActiveCrops,
   listCrops,
+  removeCrop,
 } from "./crop.controller.js";
 
 const router = Router();
 
+// Public: list active crops.
+router.get("/", listActiveCrops);
+
 // Admin only: create a crop and list every crop.
 router.post("/", verifyToken, verifyAdmin, addCrop);
-router.get("/", verifyToken, verifyAdmin, listCrops);
+router.get("/all", verifyToken, verifyAdmin, listCrops);
 
 // Verified operator or admin: list only active crops (for batch creation).
 router.get(
@@ -21,5 +26,9 @@ router.get(
   verifyVerifiedOperatorOrAdmin,
   listActiveCrops,
 );
+
+// Admin only: update or delete a crop by id.
+router.patch("/:id", verifyToken, verifyAdmin, editCrop);
+router.delete("/:id", verifyToken, verifyAdmin, removeCrop);
 
 export default router;
