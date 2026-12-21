@@ -72,32 +72,6 @@ export async function getAllUsers(role) {
   }
 }
 
-// Return operators where isVerified is not true yet.
-export async function getPendingOperators() {
-  if (!isDatabaseConnected()) {
-    throw new AppError(503, "Database is not connected yet.");
-  }
-
-  try {
-    const operators = await User.find({
-      role: "operator",
-      isVerified: { $ne: true },
-    })
-      .select("name email phone district farmName createdAt")
-      .sort({ createdAt: 1 })
-      .lean();
-
-    // Convert ObjectId to string so the JSON response stays the same.
-    return operators.map((operator) => ({
-      ...operator,
-      _id: operator._id.toString(),
-    }));
-  } catch (error) {
-    console.error("Could not load pending operators:", error.name);
-    throw new AppError(500, "Could not load pending operators.");
-  }
-}
-
 // Shared helper for verify and unverify.
 // Only operator accounts can be changed, and only isVerified is updated.
 async function updateOperatorVerification(id, isVerified, action) {
@@ -128,13 +102,6 @@ async function updateOperatorVerification(id, isVerified, action) {
     console.error(`Could not ${action} the operator:`, error.name);
     throw new AppError(500, `Could not ${action} the operator.`);
   }
-}
-
-// PATCH /admin/operators/:id/verify (existing endpoint)
-// Returns the same operator document shape as before for frontend compatibility.
-export async function verifyOperatorById(id) {
-  const operator = await updateOperatorVerification(id, true, "verify");
-  return { ...operator, _id: operator._id.toString() };
 }
 
 // PATCH /admin/users/:id/verify and /unverify
