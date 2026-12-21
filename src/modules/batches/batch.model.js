@@ -1,40 +1,98 @@
 import mongoose from "mongoose";
+import { CROP_CATEGORIES } from "../crops/crop.model.js";
 
-// This schema matches the currently implemented batch documents.
-// The final assignment batch schema (crops, availableKg, etc.) will be
-// introduced later after Admin Crop Management is implemented.
+// Final harvest batch schema from the assignment specification.
+// A batch is created by an operator from an active crop. cropName and
+// category are saved as snapshots of the crop at creation time.
 const batchSchema = new mongoose.Schema(
   {
+    // Live reference to the master crop.
+    cropId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Crop",
+      required: true,
+    },
+    // Snapshots copied from the crop (cropName, category).
     cropName: { type: String, required: true, trim: true },
-    category: { type: String, required: true, trim: true },
-    quantity: {
-      type: Number,
+    category: {
+      type: String,
       required: true,
-      validate: {
-        validator: (value) => Number.isFinite(value) && value > 0,
-        message: "Quantity must be greater than zero.",
-      },
+      enum: CROP_CATEGORIES,
     },
-    unit: { type: String, required: true, trim: true },
-    price: {
-      type: Number,
-      required: true,
-      validate: {
-        validator: (value) => Number.isFinite(value) && value > 0,
-        message: "Price must be greater than zero.",
-      },
-    },
+    title: { type: String, required: true, trim: true },
+    description: { type: String, required: true, trim: true },
+    image: { type: String, required: true, trim: true },
+    district: { type: String, required: true, trim: true },
     harvestDate: { type: Date, required: true },
-    // Existing batches store operatorId as a string, not an ObjectId ref.
-    operatorId: { type: String, required: true },
-    operatorName: { type: String, required: true },
-    farmName: { type: String, required: true },
-    district: { type: String, required: true },
+    totalKg: {
+      type: Number,
+      required: true,
+      validate: {
+        validator: (value) => Number.isFinite(value) && value > 0,
+        message: "Total kg must be greater than zero.",
+      },
+    },
+    // Starts equal to totalKg and decreases after validated payments.
+    availableKg: {
+      type: Number,
+      required: true,
+      min: [0, "Available kg cannot be negative."],
+      validate: {
+        validator(value) {
+          return (
+            Number.isFinite(value) &&
+            this.totalKg !== undefined &&
+            value <= this.totalKg
+          );
+        },
+        message: "Available kg cannot be greater than total kg.",
+      },
+    },
+    pricePerKg: {
+      type: Number,
+      required: true,
+      validate: {
+        validator: (value) => Number.isFinite(value) && value > 0,
+        message: "Price per kg must be greater than zero.",
+      },
+    },
+    minOrderKg: {
+      type: Number,
+      required: true,
+      validate: [
+        {
+          validator: (value) => Number.isFinite(value) && value > 0,
+          message: "Minimum order kg must be greater than zero.",
+        },
+        {
+          validator(value) {
+            return (
+              this.totalKg !== undefined && value <= this.totalKg
+            );
+          },
+          message: "Minimum order kg cannot be greater than total kg.",
+        },
+      ],
+    },
+    deliveryCharge: {
+      type: Number,
+      required: true,
+      min: [0, "Delivery charge cannot be negative."],
+    },
     status: {
       type: String,
       enum: ["open", "dispatched", "delivered", "cancelled"],
       default: "open",
     },
+    // Operator identity is copied from the fresh logged-in user.
+    operatorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    operatorName: { type: String, required: true },
+    operatorEmail: { type: String, required: true, trim: true },
+    farmName: { type: String, required: true },
     createdAt: { type: Date, default: Date.now },
   },
   {
