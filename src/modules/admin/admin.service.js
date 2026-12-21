@@ -3,6 +3,75 @@ import { isDatabaseConnected } from "../../config/database.js";
 import User from "../users/user.model.js";
 import { AppError } from "../../utils/AppError.js";
 
+const USER_ROLES = ["user", "operator", "admin"];
+
+// Pick only safe fields for admin responses.
+// This keeps private/sensitive fields (like address) out of the response.
+function toSafeUser(user) {
+  return {
+    _id: user._id.toString(),
+    name: user.name ?? null,
+    email: user.email ?? null,
+    image: user.image ?? null,
+    // Legacy user documents may not have a role field yet; treat them as "user".
+    role: user.role || "user",
+    district: user.district ?? null,
+    phone: user.phone ?? null,
+    farmName: user.farmName ?? null,
+    // Missing isVerified means the account is not verified.
+    isVerified: Boolean(user.isVerified),
+    createdAt: user.createdAt ?? null,
+  };
+}
+
+// GET /admin/users
+// role is optional: "user", "operator", or "admin".
+export async function getAllUsers(role) {
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
+
+  // Missing or empty role means "all users".
+  const roleFilter = role === undefined || role === "" ? "" : role;
+
+  if (roleFilter && !USER_ROLES.includes(roleFilter)) {
+    throw new AppError(
+      400,
+      "Role filter must be one of: user, operator, admin.",
+    );
+  }
+
+  let filter = {};
+
+  if (roleFilter === "user") {
+    // Older users have no role field. They count as "user" in the filter too.
+    filter = {
+      $or: [
+        { role: "user" },
+        { role: { $exists: false } },
+        { role: null },
+        { role: "" },
+      ],
+    };
+  } else if (roleFilter) {
+    filter = { role: roleFilter };
+  }
+
+  try {
+    const users = await User.find(filter)
+      .select(
+        "name email image role phone district farmName isVerified createdAt",
+      )
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return users.map(toSafeUser);
+  } catch (error) {
+    console.error("Could not load users:", error.name);
+    throw new AppError(500, "Could not load users.");
+  }
+}
+
 // Return operators where isVerified is not true yet.
 export async function getPendingOperators() {
   if (!isDatabaseConnected()) {

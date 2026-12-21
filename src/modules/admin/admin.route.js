@@ -3,12 +3,15 @@ import { verifyToken } from "../../middleware/verifyToken.js";
 import { verifyAdmin } from "../../middleware/verifyAdmin.js";
 import {
   listPendingOperators,
+  listUsers,
   verifyOperator,
 } from "./admin.controller.js";
 
 const router = Router();
 
 // Auth runs first (verifyToken), then the admin role check (verifyAdmin).
+router.get("/users", verifyToken, verifyAdmin, listUsers);
+
 router.get(
   "/operators/pending",
   verifyToken,
