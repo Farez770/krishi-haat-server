@@ -98,8 +98,9 @@ export async function getPendingOperators() {
   }
 }
 
-// Set isVerified to true for one operator account.
-export async function verifyOperatorById(id) {
+// Shared helper for verify and unverify.
+// Only operator accounts can be changed, and only isVerified is updated.
+async function updateOperatorVerification(id, isVerified, action) {
   if (!isDatabaseConnected()) {
     throw new AppError(503, "Database is not connected yet.");
   }
@@ -111,7 +112,7 @@ export async function verifyOperatorById(id) {
   try {
     const operator = await User.findOneAndUpdate(
       { _id: id, role: "operator" },
-      { $set: { isVerified: true, updatedAt: new Date() } },
+      { $set: { isVerified } },
       { new: true },
     ).lean();
 
@@ -119,12 +120,27 @@ export async function verifyOperatorById(id) {
       throw new AppError(404, "Operator not found.");
     }
 
-    return { ...operator, _id: operator._id.toString() };
+    return operator;
   } catch (error) {
     // 404 is an expected error, so send it back unchanged.
     if (error instanceof AppError) throw error;
 
-    console.error("Could not verify the operator:", error.name);
-    throw new AppError(500, "Could not verify the operator.");
+    console.error(`Could not ${action} the operator:`, error.name);
+    throw new AppError(500, `Could not ${action} the operator.`);
   }
+}
+
+// PATCH /admin/operators/:id/verify (existing endpoint)
+// Returns the same operator document shape as before for frontend compatibility.
+export async function verifyOperatorById(id) {
+  const operator = await updateOperatorVerification(id, true, "verify");
+  return { ...operator, _id: operator._id.toString() };
+}
+
+// PATCH /admin/users/:id/verify and /unverify
+// Returns only the safe fields used by GET /admin/users.
+export async function setUserVerificationById(id, isVerified) {
+  const action = isVerified ? "verify" : "unverify";
+  const operator = await updateOperatorVerification(id, isVerified, action);
+  return toSafeUser(operator);
 }
