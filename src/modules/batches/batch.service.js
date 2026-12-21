@@ -156,6 +156,29 @@ function parseDeliveryCharge(value) {
   return value;
 }
 
+// Fields an operator is allowed to edit on an open batch.
+// Crop reference, operator identity, status, stock, and createdAt stay server-controlled.
+const EDITABLE_BATCH_FIELDS = [
+  "title",
+  "description",
+  "image",
+  "district",
+  "harvestDate",
+  "totalKg",
+  "pricePerKg",
+  "minOrderKg",
+  "deliveryCharge",
+];
+
+// Allowed batch statuses and operator-driven transitions.
+// delivered and cancelled are final.
+const BATCH_STATUSES = ["open", "dispatched", "delivered", "cancelled"];
+const FINAL_BATCH_STATUSES = ["delivered", "cancelled"];
+const ALLOWED_STATUS_TRANSITIONS = {
+  open: ["dispatched", "cancelled"],
+  dispatched: ["delivered"],
+};
+
 // Return consistent string ids and no Mongoose internals.
 function toPublicBatch(batch) {
   return {
@@ -267,6 +290,330 @@ export async function createBatch(user, body = {}) {
 
     console.error("Could not create the harvest batch:", error.name);
     throw new AppError(500, "Could not create the harvest batch.");
+  }
+}
+
+// Update one batch owned by the logged-in operator.
+// Only open batches can be edited. availableKg is recalculated on the server.
+export async function updateBatchById(userId, batchId, body = {}) {
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
+
+  if (!mongoose.isValidObjectId(batchId)) {
+    throw new AppError(400, "Invalid batch id.");
+  }
+
+  const input = getInputObject(body);
+  const providedFields = Object.keys(input);
+  const unknownFields = providedFields.filter(
+    (field) => !EDITABLE_BATCH_FIELDS.includes(field),
+  );
+
+  if (unknownFields.length > 0) {
+    throw new AppError(
+      400,
+      "Only title, description, image, district, harvestDate, totalKg, pricePerKg, minOrderKg, and deliveryCharge can be updated.",
+    );
+  }
+
+  if (providedFields.length === 0) {
+    throw new AppError(400, "Please provide at least one field to update.");
+  }
+
+  try {
+    const batch = await Batch.findById(batchId);
+
+    if (!batch) {
+      throw new AppError(404, "Batch not found.");
+    }
+
+    if (String(batch.operatorId) !== String(userId)) {
+      throw new AppError(403, "You can only edit your own harvest batches.");
+    }
+
+    if (batch.status !== "open") {
+      throw new AppError(409, "Only open harvest batches can be edited.");
+    }
+
+    const updates = {};
+
+    if ("title" in input) {
+      updates.title = parseRequiredText(
+        input.title,
+        "Please provide a batch title.",
+      );
+    }
+    if ("description" in input) {
+      updates.description = parseRequiredText(
+        input.description,
+        "Please provide a batch description.",
+      );
+    }
+    if ("image" in input) updates.image = parseImage(input.image);
+    if ("district" in input) updates.district = parseDistrict(input.district);
+    if ("harvestDate" in input) {
+      updates.harvestDate = parseHarvestDate(input.harvestDate);
+    }
+
+    // Stock: totalKg cannot drop below what is already sold.
+    // soldKg comes from the stored batch, never from the client.
+    const soldKg = batch.totalKg - batch.availableKg;
+    const nextTotalKg =
+      "totalKg" in input
+        ? parsePositiveNumber(
+            input.totalKg,
+            "Total kg must be a number greater than zero.",
+          )
+        : batch.totalKg;
+
+    if (nextTotalKg < soldKg) {
+      throw new AppError(
+        400,
+        "Total kg cannot be set below the kg already sold.",
+      );
+    }
+
+    if ("totalKg" in input) {
+      updates.totalKg = nextTotalKg;
+      // availableKg is always recalculated on the server, never taken from input.
+      updates.availableKg = nextTotalKg - soldKg;
+    }
+
+    if ("pricePerKg" in input) {
+      updates.pricePerKg = parsePositiveNumber(
+        input.pricePerKg,
+        "Price per kg must be a number greater than zero.",
+      );
+    }
+
+    const nextMinOrderKg =
+      "minOrderKg" in input
+        ? parsePositiveNumber(
+            input.minOrderKg,
+            "Minimum order kg must be a number greater than zero.",
+          )
+        : batch.minOrderKg;
+
+    if (nextMinOrderKg > nextTotalKg) {
+      throw new AppError(
+        400,
+        "Minimum order kg cannot be greater than total kg.",
+      );
+    }
+
+    if ("minOrderKg" in input) {
+      updates.minOrderKg = nextMinOrderKg;
+    }
+
+    if ("deliveryCharge" in input) {
+      updates.deliveryCharge = parseDeliveryCharge(input.deliveryCharge);
+    }
+
+    Object.assign(batch, updates);
+    await batch.save();
+
+    return toPublicBatch(batch.toObject());
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+
+    if (
+      error instanceof mongoose.Error.ValidationError ||
+      error instanceof mongoose.Error.CastError
+    ) {
+      throw new AppError(400, "Please provide valid batch information.");
+    }
+
+    console.error("Could not update the harvest batch:", error.name);
+    throw new AppError(500, "Could not update the harvest batch.");
+  }
+}
+
+// Update only the status of one batch owned by the logged-in operator.
+// Allowed: open -> dispatched, open -> cancelled, dispatched -> delivered.
+// The write is a conditional atomic update matching id, owner, and current status.
+export async function updateBatchStatusById(userId, batchId, body = {}) {
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
+
+  if (!mongoose.isValidObjectId(batchId)) {
+    throw new AppError(400, "Invalid batch id.");
+  }
+
+  const input = getInputObject(body);
+  const providedFields = Object.keys(input);
+
+  if (providedFields.some((field) => field !== "status")) {
+    throw new AppError(400, "Only the batch status can be updated.");
+  }
+
+  if (!("status" in input)) {
+    throw new AppError(400, "Please provide a batch status.");
+  }
+
+  const requestedStatus = input.status;
+
+  if (
+    typeof requestedStatus !== "string" ||
+    !BATCH_STATUSES.includes(requestedStatus)
+  ) {
+    throw new AppError(
+      400,
+      "Batch status must be one of: open, dispatched, delivered, cancelled.",
+    );
+  }
+
+  const ownershipMessage =
+    "You can only update the status of your own harvest batches.";
+
+  try {
+    const batch = await Batch.findById(batchId).lean();
+
+    if (!batch) {
+      throw new AppError(404, "Batch not found.");
+    }
+
+    if (String(batch.operatorId) !== String(userId)) {
+      throw new AppError(403, ownershipMessage);
+    }
+
+    if (FINAL_BATCH_STATUSES.includes(batch.status)) {
+      throw new AppError(
+        409,
+        "This batch has a final status and cannot be changed.",
+      );
+    }
+
+    const allowedNextStatuses = ALLOWED_STATUS_TRANSITIONS[batch.status] || [];
+    if (!allowedNextStatuses.includes(requestedStatus)) {
+      throw new AppError(
+        409,
+        `Cannot change batch status from "${batch.status}" to "${requestedStatus}".`,
+      );
+    }
+
+    // Conditional atomic update: only succeeds if the batch still belongs to
+    // this operator and is still in the status we read above. Only status is set.
+    const updated = await Batch.findOneAndUpdate(
+      { _id: batchId, operatorId: userId, status: batch.status },
+      { $set: { status: requestedStatus } },
+      { returnDocument: "after", runValidators: true },
+    ).lean();
+
+    if (!updated) {
+      // Another request changed the batch between the read and the update.
+      const fresh = await Batch.findById(batchId).lean();
+
+      if (!fresh) {
+        throw new AppError(404, "Batch not found.");
+      }
+
+      if (String(fresh.operatorId) !== String(userId)) {
+        throw new AppError(403, ownershipMessage);
+      }
+
+      if (FINAL_BATCH_STATUSES.includes(fresh.status)) {
+        throw new AppError(
+          409,
+          "This batch has a final status and cannot be changed.",
+        );
+      }
+
+      throw new AppError(
+        409,
+        "Batch status changed while updating. Please refresh and try again.",
+      );
+    }
+
+    return toPublicBatch(updated);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+
+    if (
+      error instanceof mongoose.Error.ValidationError ||
+      error instanceof mongoose.Error.CastError
+    ) {
+      throw new AppError(400, "Please provide valid batch information.");
+    }
+
+    console.error("Could not update the harvest batch status:", error.name);
+    throw new AppError(500, "Could not update the harvest batch status.");
+  }
+}
+
+// Delete one batch owned by the logged-in operator only when no stock is sold.
+// The delete is conditional on id, owner, and the stock values that were read.
+// Temporary protection: once the Orders module exists, deletion must also be
+// blocked when any confirmed order exists for the batch.
+export async function deleteBatchById(userId, batchId) {
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
+
+  if (!mongoose.isValidObjectId(batchId)) {
+    throw new AppError(400, "Invalid batch id.");
+  }
+
+  const ownershipMessage = "You can only delete your own harvest batches.";
+  const soldStockMessage =
+    "This batch cannot be deleted because some stock has already been sold.";
+
+  try {
+    const batch = await Batch.findById(batchId).lean();
+
+    if (!batch) {
+      throw new AppError(404, "Batch not found.");
+    }
+
+    if (String(batch.operatorId) !== String(userId)) {
+      throw new AppError(403, ownershipMessage);
+    }
+
+    // Temporary sold-stock protection until the Orders module exists.
+    if (batch.availableKg < batch.totalKg) {
+      throw new AppError(409, soldStockMessage);
+    }
+
+    // Conditional atomic delete: only succeeds if the batch still belongs to
+    // this operator and its stock values have not changed since the read.
+    const deleted = await Batch.findOneAndDelete({
+      _id: batchId,
+      operatorId: userId,
+      totalKg: batch.totalKg,
+      availableKg: batch.availableKg,
+    }).lean();
+
+    if (!deleted) {
+      // Another request changed or removed the batch between read and delete.
+      const fresh = await Batch.findById(batchId).lean();
+
+      if (!fresh) {
+        throw new AppError(404, "Batch not found.");
+      }
+
+      if (String(fresh.operatorId) !== String(userId)) {
+        throw new AppError(403, ownershipMessage);
+      }
+
+      if (fresh.availableKg < fresh.totalKg) {
+        throw new AppError(409, soldStockMessage);
+      }
+
+      throw new AppError(409, "Batch changed while deleting. Please try again.");
+    }
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+
+    if (
+      error instanceof mongoose.Error.ValidationError ||
+      error instanceof mongoose.Error.CastError
+    ) {
+      throw new AppError(400, "Please provide valid batch information.");
+    }
+
+    console.error("Could not delete the harvest batch:", error.name);
+    throw new AppError(500, "Could not delete the harvest batch.");
   }
 }
 
