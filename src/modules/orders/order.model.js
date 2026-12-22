@@ -31,7 +31,7 @@ const orderSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ["unpaid", "paid", "refund_pending"],
+      enum: ["unpaid", "paid", "refund_pending", "refunded"],
       default: "unpaid",
     },
     tranId: { type: String, required: true, unique: true },

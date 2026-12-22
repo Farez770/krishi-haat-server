@@ -172,6 +172,20 @@ export const AUTH_URL = authUrl;
 
 export const MONGODB_URL = validateMongoUrl(rawMongoUrl);
 
+export const STRIPE_SECRET_KEY = readEnv("STRIPE_SECRET_KEY");
+export const STRIPE_WEBHOOK_SECRET = readEnv("STRIPE_WEBHOOK_SECRET");
+const stripeReturnBase = readEnv("STRIPE_RETURN_BASE_URL");
+export const STRIPE_RETURN_BASE_URL = stripeReturnBase || STRIPE_SECRET_KEY
+  ? validateHttpUrl("STRIPE_RETURN_BASE_URL", stripeReturnBase, isProduction ? "" : `http://localhost:${PORT}`)
+  : "";
+
+if (STRIPE_SECRET_KEY && !STRIPE_SECRET_KEY.startsWith("sk_test_")) {
+  problems.push("STRIPE_SECRET_KEY must be a Stripe test secret key.");
+}
+if (STRIPE_WEBHOOK_SECRET && !STRIPE_WEBHOOK_SECRET.startsWith("whsec_")) {
+  problems.push("STRIPE_WEBHOOK_SECRET must be a Stripe webhook signing secret.");
+}
+
 if (problems.length > 0) {
   throw new EnvironmentError(
     `Invalid server configuration:\n- ${problems.join("\n- ")}`,

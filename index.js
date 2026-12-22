@@ -50,6 +50,8 @@ async function startServer() {
     await ensureCropIndexes();
     const { ensureOrderIndexes } = await import("./src/modules/orders/order.model.js");
     await ensureOrderIndexes();
+    const { ensurePaymentIndexes } = await import("./src/modules/payments/payment.model.js");
+    await ensurePaymentIndexes();
   } catch (error) {
     console.error("Reason:", error?.name || "Unknown error");
     stopStartup("the feature indexes could not be initialized.");
@@ -58,6 +60,12 @@ async function startServer() {
     const { default: mongoose } = await import("mongoose");
     await mongoose.disconnect().catch(() => {});
     return;
+  }
+
+  const { STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET } = await import("./src/config/env.js");
+  if (STRIPE_SECRET_KEY && STRIPE_WEBHOOK_SECRET) {
+    const { startRefundWorker } = await import("./src/modules/payments/refund.service.js");
+    startRefundWorker();
   }
 
   app.listen(PORT, () => {

@@ -19,7 +19,11 @@ export function errorHandler(error, req, res, next) {
 
   // Log unexpected server errors for debugging.
   if (!isKnownError) {
-    console.dir(error);
+    if (typeof error.type === "string" && error.type.startsWith("Stripe")) {
+      console.error("Stripe request failed:", error.type, error.code);
+    } else {
+      console.dir(error);
+    }
   }
 
   res.status(statusCode).json({ message });

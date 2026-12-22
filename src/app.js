@@ -6,6 +6,7 @@ import adminRouter from "./modules/admin/admin.route.js";
 import batchRouter from "./modules/batches/batch.route.js";
 import cropRouter from "./modules/crops/crop.route.js";
 import orderRouter from "./modules/orders/order.route.js";
+import paymentRouter, { stripeWebhook } from "./modules/payments/payment.route.js";
 import {
   errorHandler,
   notFoundHandler,
@@ -20,6 +21,7 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
+app.post("/payments/webhook", stripeWebhook);
 app.use(express.json());
 
 // Simple root and health check routes.
@@ -37,6 +39,7 @@ app.use("/admin", adminRouter);
 app.use("/batches", batchRouter);
 app.use("/crops", cropRouter);
 app.use("/orders", orderRouter);
+app.use("/payments", paymentRouter);
 
 // Unknown routes and central error handling.
 app.use(notFoundHandler);
