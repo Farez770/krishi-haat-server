@@ -171,6 +171,8 @@ export const CLIENT_URL = clientUrl;
 export const AUTH_URL = authUrl;
 
 export const MONGODB_URL = validateMongoUrl(rawMongoUrl);
+export const GEMINI_API_KEY = readEnv("GEMINI_API_KEY");
+export const GEMINI_MODEL = readEnv("GEMINI_MODEL") || "gemini-3.1-flash-lite";
 
 export const STRIPE_SECRET_KEY = readEnv("STRIPE_SECRET_KEY");
 export const STRIPE_WEBHOOK_SECRET = readEnv("STRIPE_WEBHOOK_SECRET");
