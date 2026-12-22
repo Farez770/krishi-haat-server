@@ -3,7 +3,7 @@ import cors from "cors";
 import { CLIENT_URL } from "./config/env.js";
 import { isDatabaseConnected } from "./config/database.js";
 import adminRouter from "./modules/admin/admin.route.js";
-import batchRouter from "./modules/batches/batch.route.js";
+import batchRouter, { operatorRouter } from "./modules/batches/batch.route.js";
 import cropRouter from "./modules/crops/crop.route.js";
 import orderRouter from "./modules/orders/order.route.js";
 import paymentRouter, { stripeWebhook } from "./modules/payments/payment.route.js";
@@ -37,6 +37,7 @@ app.get("/health", (req, res) => {
 // Existing endpoints intentionally keep their current paths (no /api prefix).
 app.use("/admin", adminRouter);
 app.use("/batches", batchRouter);
+app.use("/operator", operatorRouter);
 app.use("/crops", cropRouter);
 app.use("/orders", orderRouter);
 app.use("/payments", paymentRouter);

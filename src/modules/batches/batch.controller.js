@@ -5,9 +5,21 @@ import {
   getLatestAvailableBatches,
   getOpenBatchById,
   getOpenBatches,
+  getOperatorBatchOrders,
+  getOperatorStats,
   updateBatchById,
   updateBatchStatusById,
 } from "./batch.service.js";
+
+export async function operatorStats(req, res) {
+  res.set("Cache-Control", "no-store");
+  res.json(await getOperatorStats(req.user.id));
+}
+
+export async function listBatchOrders(req, res) {
+  res.set("Cache-Control", "no-store");
+  res.json(await getOperatorBatchOrders(req.user.id, req.params.id));
+}
 
 export async function listPublicBatches(req, res) {
   res.json(await getOpenBatches(req.query));

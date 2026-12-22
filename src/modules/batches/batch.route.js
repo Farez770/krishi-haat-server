@@ -10,12 +10,16 @@ import {
   editBatchStatus,
   getPublicBatch,
   listLatestBatches,
+  listBatchOrders,
   listMyBatches,
   listPublicBatches,
   removeBatch,
+  operatorStats,
 } from "./batch.controller.js";
 
 const router = Router();
+export const operatorRouter = Router();
+operatorRouter.get("/stats", verifyToken, verifyOperatorRole, operatorStats);
 
 // Any operator account (verified or unverified) can view its own batches.
 // Auth runs first (verifyToken), then the operator role check.
@@ -23,6 +27,7 @@ router.get("/my-batches", verifyToken, verifyOperatorRole, listMyBatches);
 
 router.get("/", listPublicBatches);
 router.get("/latest", listLatestBatches);
+router.get("/:id/orders", verifyToken, verifyOperatorRole, listBatchOrders);
 router.get("/:id", getPublicBatch);
 
 // Any operator account can change the status of a batch they own.

@@ -683,6 +683,68 @@ const PUBLIC_BATCH_FIELDS =
   "_id cropId cropName category title description image district harvestDate " +
   "totalKg availableKg pricePerKg minOrderKg deliveryCharge status operatorName farmName createdAt";
 const BATCHES_PER_PAGE = 9;
+
+function operatorBatchMetrics(match) {
+  return Batch.aggregate([
+    { $match: match },
+    { $lookup: {
+      from: Order.collection.name, localField: "_id", foreignField: "batchId",
+      pipeline: [{ $count: "total" }], as: "orders",
+    } },
+    { $lookup: {
+      from: Payment.collection.name, localField: "_id", foreignField: "batchId",
+      pipeline: [
+        { $match: { status: "VALID" } },
+        { $group: { _id: null, revenue: { $sum: "$amount" } } },
+      ],
+      as: "payments",
+    } },
+    { $group: {
+      _id: null,
+      totalBatches: { $sum: 1 },
+      openBatches: { $sum: { $cond: [{ $eq: ["$status", "open"] }, 1, 0] } },
+      totalOrders: { $sum: { $sum: "$orders.total" } },
+      totalKgSold: { $sum: { $subtract: ["$totalKg", "$availableKg"] } },
+      availableKg: { $sum: "$availableKg" },
+      totalRevenue: { $sum: { $sum: "$payments.revenue" } },
+      batchTitle: { $first: "$title" },
+    } },
+    { $project: { _id: 0 } },
+  ]);
+}
+
+export async function getOperatorStats(operatorId) {
+  if (!isDatabaseConnected()) throw new AppError(503, "Database is not connected yet.");
+  const [stats] = await operatorBatchMetrics({ operatorId: new mongoose.Types.ObjectId(operatorId) });
+  return {
+    totalBatches: stats?.totalBatches ?? 0,
+    openBatches: stats?.openBatches ?? 0,
+    totalOrders: stats?.totalOrders ?? 0,
+    totalKgSold: stats?.totalKgSold ?? 0,
+    totalRevenue: stats?.totalRevenue ?? 0,
+  };
+}
+
+export async function getOperatorBatchOrders(operatorId, batchId) {
+  if (!mongoose.isObjectIdOrHexString(batchId)) throw new AppError(400, "Invalid batch id.");
+  if (!isDatabaseConnected()) throw new AppError(503, "Database is not connected yet.");
+  const [stats] = await operatorBatchMetrics({
+    _id: new mongoose.Types.ObjectId(batchId),
+    operatorId: new mongoose.Types.ObjectId(operatorId),
+  });
+  if (!stats) throw new AppError(404, "Batch not found.");
+
+  const orders = await Order.find({ batchId })
+    .select("buyerName buyerPhone deliveryDistrict deliveryAddress quantityKg totalAmount status paymentStatus")
+    .sort({ createdAt: -1, _id: -1 })
+    .lean();
+  const { batchTitle, totalKgSold, availableKg, totalRevenue } = stats;
+  return {
+    batchTitle,
+    summary: { totalOrders: orders.length, totalKgSold, availableKg, totalRevenue },
+    orders,
+  };
+}
 const PUBLIC_BATCH_SORTS = {
   latest: { createdAt: -1, _id: 1 },
   "price-asc": { pricePerKg: 1, _id: 1 },
