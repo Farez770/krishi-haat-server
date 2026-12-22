@@ -62,8 +62,8 @@ async function startServer() {
     return;
   }
 
-  const { STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET } = await import("./src/config/env.js");
-  if (STRIPE_SECRET_KEY && STRIPE_WEBHOOK_SECRET) {
+  const { isProduction, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET } = await import("./src/config/env.js");
+  if (STRIPE_SECRET_KEY && (!isProduction || STRIPE_WEBHOOK_SECRET)) {
     const { startRefundWorker } = await import("./src/modules/payments/refund.service.js");
     startRefundWorker();
   }

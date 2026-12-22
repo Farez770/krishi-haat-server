@@ -36,7 +36,7 @@ async function ownedOrder(buyerId, orderId) {
   return order;
 }
 
-function canPay(order) {
+export function canPay(order) {
   return order.paymentStatus === "unpaid" && PAYABLE_STATUSES.includes(order.status);
 }
 

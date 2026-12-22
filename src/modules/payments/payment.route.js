@@ -6,6 +6,7 @@ import { AppError } from "../../utils/AppError.js";
 import { cancelCheckout, createCheckout, getCheckoutStatus, reconcileCheckout } from "./payment.service.js";
 import { reconcileRefund } from "./refund.service.js";
 import { verifyStripeEvent } from "./stripe.js";
+import { getBuyerPaymentHistory } from "../orders/order.service.js";
 
 export const stripeWebhook = [
   express.raw({ type: "application/json", limit: "1mb" }),
@@ -35,6 +36,11 @@ export const stripeWebhook = [
 ];
 
 const router = Router();
+
+router.get("/my", verifyToken, verifyUser, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json(await getBuyerPaymentHistory(req.user.id));
+});
 
 router.post("/checkout/:orderId", verifyToken, verifyUser, async (req, res) => {
   res.json(await createCheckout(req.user.id, req.params.orderId));

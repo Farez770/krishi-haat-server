@@ -4,6 +4,8 @@ import { AppError } from "../../utils/AppError.js";
 import Batch from "../batches/batch.model.js";
 import { parseDistrict } from "../batches/batch.service.js";
 import Order from "./order.model.js";
+import Payment from "../payments/payment.model.js";
+import { canPay } from "../payments/payment.service.js";
 
 function requireDatabase() {
   if (!isDatabaseConnected()) {
@@ -82,7 +84,52 @@ export async function createOrder(buyer, body) {
 
 export async function getBuyerOrders(buyerId) {
   requireDatabase();
-  return Order.find({ buyerId }).sort({ createdAt: -1, _id: -1 }).lean();
+  const orders = await Order.find({ buyerId }).sort({ createdAt: -1, _id: -1 }).lean();
+  const batches = await Batch.find({
+    _id: { $in: orders.filter(canPay).map((order) => order.batchId) },
+    status: "open",
+    harvestDate: { $gt: new Date() },
+  }).select("availableKg").lean();
+  const stock = new Map(batches.map((batch) => [String(batch._id), batch.availableKg]));
+  return orders.map((order) => ({
+    ...order,
+    canPay: canPay(order) && (stock.get(String(order.batchId)) ?? 0) >= order.quantityKg,
+  }));
+}
+
+export async function getBuyerStats(buyerId) {
+  requireDatabase();
+  const [stats] = await Order.aggregate([
+    { $match: { buyerId: new mongoose.Types.ObjectId(buyerId) } },
+    { $lookup: { from: Payment.collection.name, localField: "_id", foreignField: "orderId",
+      pipeline: [{ $match: { status: "VALID" } }, { $project: { amount: 1 } }], as: "payments" } },
+    { $group: {
+      _id: null,
+      totalOrders: { $sum: 1 },
+      activeOrders: { $sum: { $cond: [{ $in: ["$status", ["confirmed", "dispatched"]] }, 1, 0] } },
+      totalKgPurchased: { $sum: { $cond: [{ $eq: ["$paymentStatus", "paid"] }, "$quantityKg", 0] } },
+      totalSpent: { $sum: { $cond: [{ $eq: ["$paymentStatus", "paid"] }, { $sum: "$payments.amount" }, 0] } },
+    } },
+    { $project: { _id: 0 } },
+  ]);
+  return stats ?? { totalOrders: 0, activeOrders: 0, totalKgPurchased: 0, totalSpent: 0 };
+}
+
+export async function getBuyerPaymentHistory(buyerId) {
+  requireDatabase();
+  return Order.aggregate([
+    { $match: { buyerId: new mongoose.Types.ObjectId(buyerId) } },
+    { $lookup: { from: Payment.collection.name, localField: "_id", foreignField: "orderId",
+      pipeline: [{ $match: { status: { $in: ["VALID", "FAILED", "CANCELLED"] } } }], as: "payment" } },
+    { $unwind: "$payment" },
+    { $project: {
+      _id: "$payment._id", orderId: "$_id", batchTitle: 1, cropName: 1,
+      amount: "$payment.amount", currency: "$payment.currency", tranId: "$payment.tranId",
+      cardType: "$payment.cardType", status: "$payment.status",
+      refundStatus: "$payment.refundStatus", createdAt: "$payment.createdAt",
+    } },
+    { $sort: { createdAt: -1, _id: -1 } },
+  ]);
 }
 
 export async function getBuyerOrder(buyerId, orderId) {
