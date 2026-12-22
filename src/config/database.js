@@ -8,39 +8,52 @@ const DATABASE_NAME = "krishi-haat-DB";
 let initialization;
 let indexesReady = false;
 
+function logMongoFailure(stage, error) {
+  const serverError = error?.reason?.servers?.values?.().next().value?.error;
+  const code = error?.code ?? error?.cause?.code ?? serverError?.code ?? serverError?.cause?.code;
+  // Driver messages and topology objects can contain connection details.
+  console.error("MongoDB initialization failed", {
+    stage,
+    type: typeof error?.name === "string" && /^[A-Za-z]{1,50}$/.test(error.name) ? error.name : "Error",
+    code: Number.isInteger(code) || typeof code === "string" && /^[A-Z][A-Z_0-9]{1,40}$/.test(code) ? code : undefined,
+  });
+}
+
 async function initializeMongoDB() {
-  if (!isDatabaseConnected()) {
-    await mongoose.connect(MONGODB_URL, {
-      dbName: DATABASE_NAME,
-      autoIndex: false,
-      serverSelectionTimeoutMS: 10_000,
-    });
-    console.log("You successfully connected to MongoDB!");
-  }
+  let stage = "connect";
+  try {
+    if (!isDatabaseConnected()) {
+      await mongoose.connect(MONGODB_URL, {
+        dbName: DATABASE_NAME,
+        autoIndex: false,
+        serverSelectionTimeoutMS: 10_000,
+      });
+      console.log("You successfully connected to MongoDB!");
+    }
 
-  if (!indexesReady) {
-    const { ensureCropIndexes } = await import("../modules/crops/crop.model.js");
-    const { ensureOrderIndexes } = await import("../modules/orders/order.model.js");
-    const { ensurePaymentIndexes } = await import("../modules/payments/payment.model.js");
-    await ensureCropIndexes();
-    await ensureOrderIndexes();
-    await ensurePaymentIndexes();
-    indexesReady = true;
-  }
+    if (!indexesReady) {
+      stage = "indexes";
+      const { ensureCropIndexes } = await import("../modules/crops/crop.model.js");
+      const { ensureOrderIndexes } = await import("../modules/orders/order.model.js");
+      const { ensurePaymentIndexes } = await import("../modules/payments/payment.model.js");
+      await ensureCropIndexes();
+      await ensureOrderIndexes();
+      await ensurePaymentIndexes();
+      indexesReady = true;
+    }
 
-  return mongoose.connection.db;
+    return mongoose.connection.db;
+  } catch (error) {
+    logMongoFailure(stage, error);
+    throw new AppError(503, "Database is not connected yet.");
+  }
 }
 
 export async function connectToMongoDB() {
   if (isDatabaseConnected() && indexesReady) return mongoose.connection.db;
 
   // Concurrent cold requests share this initialization within the function instance.
-  initialization ??= initializeMongoDB()
-    .catch((error) => {
-      console.error("MongoDB initialization failed:", error.name);
-      throw new AppError(503, "Database is not connected yet.");
-    })
-    .finally(() => { initialization = undefined; });
+  initialization ??= initializeMongoDB().finally(() => { initialization = undefined; });
   return initialization;
 }
 
