@@ -10,7 +10,9 @@ export async function reconcileRefund(refundId) {
   if (!mongoose.isObjectIdOrHexString(orderId)) return;
 
   await mongoose.connection.transaction(async (session) => {
-    const payment = await Payment.findOne({ orderId, status: "VALID" }).session(session);
+    const payment = await Payment.findOne({
+      orderId, valId: refund.payment_intent, status: "VALID",
+    }).session(session);
     if (
       !payment?.refundStatus || payment.refundStatus === "succeeded" ||
       refund.payment_intent !== payment.valId || refund.currency !== "bdt" ||

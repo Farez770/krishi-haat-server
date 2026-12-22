@@ -7,9 +7,15 @@ import Payment from "./payment.model.js";
 import { getStripe } from "./stripe.js";
 
 const CURRENCY = "bdt";
+const PAYABLE_STATUSES = ["pending", "failed", "cancelled"];
 
-function orderMetadata(order) {
-  return { orderId: String(order._id), tranId: order.tranId };
+function orderMetadata(order, payment) {
+  return {
+    source: "krishihaat",
+    attemptId: String(payment._id),
+    orderId: String(order._id),
+    tranId: order.tranId,
+  };
 }
 
 function minorUnits(total) {
@@ -27,10 +33,11 @@ async function ownedOrder(buyerId, orderId) {
   }
   const order = await Order.findOne({ _id: orderId, buyerId }).lean();
   if (!order) throw new AppError(404, "Order not found.");
-  if (order.status !== "pending" || order.paymentStatus !== "unpaid") {
-    throw new AppError(409, "This order is no longer payable.");
-  }
   return order;
+}
+
+function canPay(order) {
+  return order.paymentStatus === "unpaid" && PAYABLE_STATUSES.includes(order.status);
 }
 
 function stockFilter(order) {
@@ -45,32 +52,52 @@ function stockFilter(order) {
 export async function createCheckout(buyerId, orderId) {
   const order = await ownedOrder(buyerId, orderId);
   orderId = String(order._id);
+  if (!canPay(order)) throw new AppError(409, "This order is no longer payable.");
   const stripe = getStripe();
   if (!await Batch.exists(stockFilter(order))) {
     throw new AppError(409, "This batch no longer has stock available for this order.");
   }
 
   const amountMinor = minorUnits(order.totalAmount);
-  let payment;
-  try {
-    payment = await Payment.findOneAndUpdate({ orderId }, {
-      $setOnInsert: {
-        batchId: order.batchId,
-        tranId: order.tranId,
-        buyerEmail: order.buyerEmail,
-        operatorEmail: order.operatorEmail,
-        cropName: order.cropName,
-        amount: order.totalAmount,
-        amountMinor,
-        checkoutExpiresAt: Math.floor(Date.now() / 1000) + 3600,
-      },
-    }, { upsert: true, returnDocument: "after" }).lean();
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-    payment = await Payment.findOne({ orderId }).lean();
+  const activeFilter = { orderId, status: { $in: ["PENDING", "VALID"] } };
+  let payment = await Payment.findOne(activeFilter).lean();
+  if (payment?.stripeSessionId && payment.status === "PENDING") {
+    const previous = await stripe.checkout.sessions.retrieve(payment.stripeSessionId);
+    if (previous.status !== "open") {
+      await reconcileCheckout(previous.id);
+      payment = await Payment.findOne(activeFilter).lean();
+    }
+  } else if (payment?.status === "PENDING" &&
+    payment.checkoutExpiresAt <= Math.floor(Date.now() / 1000)) {
+    await Payment.updateOne({
+      _id: payment._id, status: "PENDING", stripeSessionId: { $exists: false },
+    }, { $set: { status: "CANCELLED" } });
+    payment = await Payment.findOne(activeFilter).lean();
   }
 
-  if (payment.status !== "PENDING" || payment.amountMinor !== amountMinor) {
+  if (!payment) {
+    try {
+      payment = await Payment.findOneAndUpdate(activeFilter, {
+        $setOnInsert: {
+          orderId,
+          status: "PENDING",
+          batchId: order.batchId,
+          tranId: order.tranId,
+          buyerEmail: order.buyerEmail,
+          operatorEmail: order.operatorEmail,
+          cropName: order.cropName,
+          amount: order.totalAmount,
+          amountMinor,
+          checkoutExpiresAt: Math.floor(Date.now() / 1000) + 3600,
+        },
+      }, { upsert: true, returnDocument: "after" }).lean();
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      payment = await Payment.findOne(activeFilter).lean();
+    }
+  }
+
+  if (!payment || payment.status !== "PENDING" || payment.amountMinor !== amountMinor) {
     throw new AppError(409, "This order is no longer payable.");
   }
   let checkout;
@@ -80,9 +107,10 @@ export async function createCheckout(buyerId, orderId) {
     // Never recreate an unbound session after its fixed expiry. Stripe may
     // eventually discard the idempotency key after a prolonged outage.
     if (payment.checkoutExpiresAt - Math.floor(Date.now() / 1000) < 1800) {
-      throw new AppError(409, "The checkout setup window has ended. Create a new pre-order.");
+      throw new AppError(409, "This checkout setup expired. Try again after the session expires.");
     }
-    const metadata = orderMetadata(order);
+    const metadata = orderMetadata(order, payment);
+    const returnQuery = `orderId=${orderId}&attemptId=${payment._id}`;
     checkout = await stripe.checkout.sessions.create({
       mode: "payment",
       payment_method_types: ["card"],
@@ -93,8 +121,8 @@ export async function createCheckout(buyerId, orderId) {
       metadata,
       payment_intent_data: { metadata },
       expires_at: payment.checkoutExpiresAt,
-      success_url: `${STRIPE_RETURN_BASE_URL}/payments/return`,
-      cancel_url: `${STRIPE_RETURN_BASE_URL}/payments/cancelled`,
+      success_url: `${STRIPE_RETURN_BASE_URL}/payments/return?${returnQuery}`,
+      cancel_url: `${STRIPE_RETURN_BASE_URL}/payments/cancelled?${returnQuery}`,
       line_items: [{
         quantity: 1,
         price_data: {
@@ -103,9 +131,10 @@ export async function createCheckout(buyerId, orderId) {
           product_data: { name: order.batchTitle },
         },
       }],
-    }, { idempotencyKey: `checkout-${orderId}` });
+    }, { idempotencyKey: `krishihaat-checkout-${payment._id}` });
     const assigned = await Payment.updateOne({
       _id: payment._id,
+      status: "PENDING",
       $or: [{ stripeSessionId: { $exists: false } }, { stripeSessionId: checkout.id }],
     }, { $set: { stripeSessionId: checkout.id } });
     if (!assigned.matchedCount) throw new AppError(409, "Checkout session changed.");
@@ -120,6 +149,8 @@ function checkSession(checkout, payment, order) {
   if (
     checkout.livemode !== false || checkout.mode !== "payment" ||
     checkout.id !== payment.stripeSessionId ||
+    (checkout.metadata?.source && checkout.metadata.source !== "krishihaat") ||
+    (checkout.metadata?.attemptId && checkout.metadata.attemptId !== String(payment._id)) ||
     checkout.client_reference_id !== String(order._id) ||
     checkout.metadata?.orderId !== String(order._id) ||
     checkout.metadata?.tranId !== order.tranId ||
@@ -131,16 +162,15 @@ function checkSession(checkout, payment, order) {
 }
 
 export async function reconcileCheckout(sessionId, eventType) {
+  const known = await Payment.findOne({ stripeSessionId: sessionId }).select("_id").lean();
+  if (!known) return;
   const stripe = getStripe();
   const checkout = await stripe.checkout.sessions.retrieve(sessionId, { expand: ["payment_intent"] });
-  const orderId = checkout.metadata?.orderId;
-  if (!mongoose.isObjectIdOrHexString(orderId)) return;
 
   await mongoose.connection.transaction(async (session) => {
-    const payment = await Payment.findOne({ orderId }).session(session);
+    const payment = await Payment.findById(known._id).session(session);
     if (!payment) return;
-    if (!payment.stripeSessionId) throw new AppError(503, "Checkout is still being registered.");
-    const order = await Order.findById(orderId).session(session);
+    const order = await Order.findById(payment.orderId).session(session);
     if (!order) throw new AppError(409, "Checkout order is missing.");
     checkSession(checkout, payment, order);
     if (payment.status !== "PENDING") return;
@@ -156,7 +186,7 @@ export async function reconcileCheckout(sessionId, eventType) {
       }
 
       // A batch write also serializes fulfillment with operator edits and status changes.
-      const eligible = order.status === "pending" && order.paymentStatus === "unpaid";
+      const eligible = canPay(order);
       const deducted = eligible && await Batch.updateOne(
         stockFilter(order),
         { $inc: { availableKg: -order.quantityKg } },
@@ -171,13 +201,13 @@ export async function reconcileCheckout(sessionId, eventType) {
       order.paymentStatus = fulfilled ? "paid" : "refund_pending";
     } else if (checkout.payment_status === "unpaid" && checkout.status === "expired") {
       payment.status = "CANCELLED";
-      if (order.status === "pending") order.status = "cancelled";
+      if (canPay(order)) order.status = "cancelled";
     } else if (
       eventType === "checkout.session.async_payment_failed" &&
       checkout.payment_status === "unpaid" && checkout.status === "complete"
     ) {
       payment.status = "FAILED";
-      if (order.status === "pending") order.status = "failed";
+      if (canPay(order)) order.status = "failed";
     } else {
       return;
     }
@@ -187,17 +217,22 @@ export async function reconcileCheckout(sessionId, eventType) {
   });
 }
 
-export async function cancelCheckout(buyerId, orderId) {
+export async function cancelCheckout(buyerId, orderId, attemptId) {
   const order = await ownedOrder(buyerId, orderId);
   orderId = String(order._id);
   const stripe = getStripe();
-  const payment = await Payment.findOne({ orderId, status: "PENDING" }).lean();
+  if (attemptId !== undefined && !mongoose.isObjectIdOrHexString(attemptId)) {
+    throw new AppError(400, "Invalid payment attempt id.");
+  }
+  const query = { orderId, status: "PENDING" };
+  if (attemptId !== undefined) query._id = attemptId;
+  const payment = await Payment.findOne(query).lean();
   if (!payment?.stripeSessionId) throw new AppError(409, "There is no open checkout to cancel.");
   let checkout = await stripe.checkout.sessions.retrieve(payment.stripeSessionId);
   if (checkout.status === "open") {
     try {
       checkout = await stripe.checkout.sessions.expire(checkout.id, {}, {
-        idempotencyKey: `cancel-${orderId}`,
+        idempotencyKey: `krishihaat-cancel-${payment._id}`,
       });
     } catch (error) {
       checkout = await stripe.checkout.sessions.retrieve(checkout.id);
@@ -207,4 +242,25 @@ export async function cancelCheckout(buyerId, orderId) {
   await reconcileCheckout(checkout.id);
   if (checkout.status !== "expired") throw new AppError(409, "Checkout is already complete.");
   return { message: "Checkout cancelled." };
+}
+
+export async function getCheckoutStatus(buyerId, orderId, attemptId) {
+  const order = await ownedOrder(buyerId, orderId);
+  if (attemptId !== undefined && !mongoose.isObjectIdOrHexString(attemptId)) {
+    throw new AppError(400, "Invalid payment attempt id.");
+  }
+  const query = { orderId: order._id };
+  if (attemptId !== undefined) query._id = attemptId;
+  let payment = await Payment.findOne(query).sort({ _id: -1 }).lean();
+  if (attemptId !== undefined && !payment) throw new AppError(404, "Payment attempt not found.");
+  if (payment?.status === "PENDING" && payment.stripeSessionId) {
+    await reconcileCheckout(payment.stripeSessionId);
+    payment = await Payment.findById(payment._id).lean();
+  }
+  const current = await ownedOrder(buyerId, orderId);
+  return {
+    order: current,
+    attempt: payment && { id: payment._id, status: payment.status },
+    canPay: canPay(current) && Boolean(await Batch.exists(stockFilter(current))),
+  };
 }

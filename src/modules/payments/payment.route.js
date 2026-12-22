@@ -1,8 +1,9 @@
 import express, { Router } from "express";
+import { CLIENT_URL } from "../../config/env.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { verifyUser } from "../../middleware/verifyUser.js";
 import { AppError } from "../../utils/AppError.js";
-import { cancelCheckout, createCheckout, reconcileCheckout } from "./payment.service.js";
+import { cancelCheckout, createCheckout, getCheckoutStatus, reconcileCheckout } from "./payment.service.js";
 import { reconcileRefund } from "./refund.service.js";
 import { verifyStripeEvent } from "./stripe.js";
 
@@ -11,6 +12,10 @@ export const stripeWebhook = [
   async (req, res) => {
     const event = verifyStripeEvent(req.body, req.headers["stripe-signature"]);
     if (event.livemode !== false) throw new AppError(400, "Only Stripe sandbox events are accepted.");
+    const { metadata } = event.data.object;
+    if (metadata?.source && metadata.source !== "krishihaat") {
+      return res.json({ received: true });
+    }
 
     switch (event.type) {
       case "checkout.session.completed":
@@ -22,7 +27,7 @@ export const stripeWebhook = [
       case "refund.created":
       case "refund.updated":
       case "refund.failed":
-        await reconcileRefund(event.data.object.id);
+        if (metadata?.source === "krishihaat") await reconcileRefund(event.data.object.id);
         break;
     }
     res.json({ received: true });
@@ -35,13 +40,27 @@ router.post("/checkout/:orderId", verifyToken, verifyUser, async (req, res) => {
   res.json(await createCheckout(req.user.id, req.params.orderId));
 });
 router.post("/checkout/:orderId/cancel", verifyToken, verifyUser, async (req, res) => {
-  res.json(await cancelCheckout(req.user.id, req.params.orderId));
+  res.json(await cancelCheckout(req.user.id, req.params.orderId, req.body?.attemptId));
 });
-router.get("/return", (req, res) => {
-  res.type("text").send("Checkout ended. Check your order for its verified payment status.");
+router.get("/checkout/:orderId/status", verifyToken, verifyUser, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json(await getCheckoutStatus(req.user.id, req.params.orderId, req.query.attemptId));
 });
-router.get("/cancelled", (req, res) => {
-  res.type("text").send("You left Checkout. An open checkout remains payable until explicitly cancelled or expired.");
-});
+
+function returnToClient(path) {
+  return (req, res) => {
+    const url = new URL(path, CLIENT_URL);
+    for (const name of ["orderId", "attemptId"]) {
+      const value = req.query[name];
+      if (typeof value === "string" && /^[a-f\d]{24}$/i.test(value)) {
+        url.searchParams.set(name, value);
+      }
+    }
+    res.redirect(303, url.toString());
+  };
+}
+
+router.get("/return", returnToClient("/payment/success"));
+router.get("/cancelled", returnToClient("/payment/cancel"));
 
 export default router;

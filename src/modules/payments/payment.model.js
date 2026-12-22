@@ -26,7 +26,20 @@ const paymentSchema = new mongoose.Schema({
 const Payment = mongoose.models.Payment || mongoose.model("Payment", paymentSchema);
 
 export async function ensurePaymentIndexes() {
-  await Payment.collection.createIndex({ orderId: 1 }, { unique: true });
+  await Payment.collection.createIndex({ orderId: 1 }, {
+    name: "one_payable_or_paid_attempt",
+    unique: true,
+    partialFilterExpression: { status: { $in: ["PENDING", "VALID"] } },
+  });
+  // Upgrade the previous one-attempt-per-order index without dropping its protection first.
+  const indexes = await Payment.collection.indexes();
+  if (indexes.some((index) => index.name === "orderId_1" && index.unique)) {
+    try {
+      await Payment.collection.dropIndex("orderId_1");
+    } catch (error) {
+      if (error.codeName !== "IndexNotFound") throw error;
+    }
+  }
   await Payment.collection.createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true });
   await Payment.collection.createIndex({ valId: 1 }, { unique: true, sparse: true });
   await Payment.collection.createIndex({ refundStatus: 1, refundCheckedAt: 1 });
