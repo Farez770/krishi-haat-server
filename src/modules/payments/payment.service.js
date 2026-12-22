@@ -111,9 +111,8 @@ export async function createCheckout(buyerId, orderId) {
     }
     const metadata = orderMetadata(order, payment);
     const returnQuery = `orderId=${orderId}&attemptId=${payment._id}`;
-    checkout = await stripe.checkout.sessions.create({
+    const sessionParams = {
       mode: "payment",
-      payment_method_types: ["card"],
       adaptive_pricing: { enabled: false },
       automatic_tax: { enabled: false },
       customer_email: order.buyerEmail,
@@ -131,7 +130,29 @@ export async function createCheckout(buyerId, orderId) {
           product_data: { name: order.batchTitle },
         },
       }],
-    }, { idempotencyKey: `krishihaat-checkout-${payment._id}` });
+    };
+    const idempotencyKey = `krishihaat-checkout-${payment._id}`;
+    const cardOnly = { ...sessionParams, allowed_payment_method_types: ["card"] };
+    try {
+      checkout = await stripe.checkout.sessions.create(cardOnly, { idempotencyKey });
+    } catch (error) {
+      if (error.type !== "StripeIdempotencyError") throw error;
+
+      // Replay the old request first. If Stripe already created its session,
+      // reuse it. A new key is safe only after Stripe confirms it rejected it.
+      try {
+        checkout = await stripe.checkout.sessions.create({
+          ...sessionParams,
+          payment_method_types: ["card"],
+        }, { idempotencyKey });
+      } catch (legacyError) {
+        if (legacyError.type !== "StripeInvalidRequestError" ||
+            legacyError.param !== "payment_method_types") throw legacyError;
+        checkout = await stripe.checkout.sessions.create(cardOnly, {
+          idempotencyKey: `${idempotencyKey}-card-v2`,
+        });
+      }
+    }
     const assigned = await Payment.updateOne({
       _id: payment._id,
       status: "PENDING",
