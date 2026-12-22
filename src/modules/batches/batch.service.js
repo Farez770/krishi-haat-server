@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { isDatabaseConnected } from "../../config/database.js";
-import Crop from "../crops/crop.model.js";
+import Crop, { CROP_CATEGORIES } from "../crops/crop.model.js";
 import Batch from "./batch.model.js";
 import { AppError } from "../../utils/AppError.js";
 
@@ -638,4 +638,116 @@ export async function getBatchesByOperator(operatorId) {
     console.error("Could not load operator batches:", error.name);
     throw new AppError(500, "Could not load your harvest batches.");
   }
+}
+
+const PUBLIC_BATCH_FIELDS =
+  "_id cropId cropName category title description image district harvestDate " +
+  "totalKg availableKg pricePerKg minOrderKg deliveryCharge status operatorName farmName createdAt";
+const BATCHES_PER_PAGE = 9;
+const PUBLIC_BATCH_SORTS = {
+  latest: { createdAt: -1, _id: 1 },
+  "price-asc": { pricePerKg: 1, _id: 1 },
+  "price-desc": { pricePerKg: -1, _id: 1 },
+  "harvest-asc": { harvestDate: 1, _id: 1 },
+};
+
+export async function getOpenBatches(query) {
+  const allowedParams = ["search", "category", "district", "sort", "page", "limit"];
+  for (const [key, value] of Object.entries(query)) {
+    if (!allowedParams.includes(key)) {
+      throw new AppError(400, "Unknown batch query parameter.");
+    }
+    if (typeof value !== "string") {
+      throw new AppError(400, "Each batch query parameter must have a single value.");
+    }
+  }
+
+  const search = query.search?.trim() ?? "";
+  const category = query.category?.trim();
+  const district = query.district?.trim();
+  const sort = query.sort?.trim() ?? "latest";
+  const rawPage = query.page?.trim() ?? "1";
+  const requestedPage = Number(rawPage);
+
+  if (search.length > 100) {
+    throw new AppError(400, "Search must be 100 characters or fewer.");
+  }
+  if (category && !CROP_CATEGORIES.includes(category)) {
+    throw new AppError(400, "Please select a valid crop category.");
+  }
+  if (district) parseDistrict(district);
+  if (!Object.hasOwn(PUBLIC_BATCH_SORTS, sort)) {
+    throw new AppError(400, "Sort must be latest, price-asc, price-desc, or harvest-asc.");
+  }
+  if (
+    !/^\d+$/.test(rawPage) ||
+    requestedPage < 1 ||
+    !Number.isSafeInteger((requestedPage - 1) * BATCHES_PER_PAGE)
+  ) {
+    throw new AppError(400, "Page must be a positive integer within the supported range.");
+  }
+  if (query.limit !== undefined && query.limit.trim() !== String(BATCHES_PER_PAGE)) {
+    throw new AppError(400, "Batches are limited to 9 per page.");
+  }
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
+
+  const filter = { status: "open" };
+  if (category) filter.category = category;
+  if (district) filter.district = district;
+  if (search) {
+    // Treat the input as a literal substring, not as a regular expression.
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(escapedSearch, "i");
+    filter.$or = [{ title: pattern }, { cropName: pattern }];
+  }
+
+  function findPage(page) {
+    return Batch.find(filter)
+      .select(PUBLIC_BATCH_FIELDS)
+      .sort(PUBLIC_BATCH_SORTS[sort])
+      .skip((page - 1) * BATCHES_PER_PAGE)
+      .limit(BATCHES_PER_PAGE)
+      .lean();
+  }
+
+  const [results, total] = await Promise.all([
+    findPage(requestedPage),
+    Batch.countDocuments(filter),
+  ]);
+  const totalPages = Math.ceil(total / BATCHES_PER_PAGE);
+  const page = Math.min(requestedPage, totalPages || 1);
+  let batches = results;
+  if (total === 0) batches = [];
+  else if (page !== requestedPage) batches = await findPage(page);
+
+  return { batches, total, page, totalPages, perPage: BATCHES_PER_PAGE };
+}
+
+export async function getOpenBatchById(batchId) {
+  if (!mongoose.isObjectIdOrHexString(batchId)) {
+    throw new AppError(400, "Invalid batch id.");
+  }
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
+
+  const batch = await Batch.findOne({ _id: batchId, status: "open" })
+    .select(PUBLIC_BATCH_FIELDS)
+    .lean();
+  if (!batch) throw new AppError(404, "Batch not found.");
+  return batch;
+}
+
+export async function getLatestAvailableBatches() {
+  if (!isDatabaseConnected()) {
+    throw new AppError(503, "Database is not connected yet.");
+  }
+
+  return Batch.find({ status: "open", availableKg: { $gt: 0 } })
+    .select(PUBLIC_BATCH_FIELDS)
+    .sort(PUBLIC_BATCH_SORTS.latest)
+    .limit(6)
+    .lean();
 }

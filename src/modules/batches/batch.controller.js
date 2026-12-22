@@ -2,9 +2,24 @@ import {
   createBatch,
   deleteBatchById,
   getBatchesByOperator,
+  getLatestAvailableBatches,
+  getOpenBatchById,
+  getOpenBatches,
   updateBatchById,
   updateBatchStatusById,
 } from "./batch.service.js";
+
+export async function listPublicBatches(req, res) {
+  res.json(await getOpenBatches(req.query));
+}
+
+export async function listLatestBatches(req, res) {
+  res.json(await getLatestAvailableBatches());
+}
+
+export async function getPublicBatch(req, res) {
+  res.json(await getOpenBatchById(req.params.id));
+}
 
 // GET /batches/my-batches
 // Any operator can list only their own batches (verified or unverified).
