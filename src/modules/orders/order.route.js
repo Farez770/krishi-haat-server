@@ -8,7 +8,7 @@ const router = Router();
 
 router.use(verifyToken, verifyUser);
 router.post("/", addOrder);
-router.get("/my-orders", listMyOrders);
+router.get(["/my", "/my-orders"], listMyOrders);
 router.get("/stats", async (req, res) => res.json(await getBuyerStats(req.user.id)));
 router.get("/:id", getMyOrder);
 

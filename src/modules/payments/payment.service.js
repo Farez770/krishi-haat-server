@@ -196,12 +196,15 @@ export async function reconcileCheckout(sessionId, eventType) {
       payment.status = "VALID";
       payment.valId = intent.id;
       payment.cardType = "card";
-      if (!fulfilled) payment.refundStatus = "requested";
+      if (!fulfilled) {
+        payment.refundStatus = "requested";
+        payment.refundReason = "batch_unavailable";
+      }
       order.status = fulfilled ? "confirmed" : "cancelled";
       order.paymentStatus = fulfilled ? "paid" : "refund_pending";
     } else if (checkout.payment_status === "unpaid" && checkout.status === "expired") {
       payment.status = "CANCELLED";
-      if (canPay(order)) order.status = "cancelled";
+      if (canPay(order)) order.status = "failed";
     } else if (
       eventType === "checkout.session.async_payment_failed" &&
       checkout.payment_status === "unpaid" && checkout.status === "complete"
@@ -260,7 +263,11 @@ export async function getCheckoutStatus(buyerId, orderId, attemptId) {
   const current = await ownedOrder(buyerId, orderId);
   return {
     order: current,
-    attempt: payment && { id: payment._id, status: payment.status },
+    attempt: payment && {
+      id: payment._id,
+      status: payment.status,
+      refundReason: payment.refundReason,
+    },
     canPay: canPay(current) && Boolean(await Batch.exists(stockFilter(current))),
   };
 }

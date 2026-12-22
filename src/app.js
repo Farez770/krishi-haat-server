@@ -22,7 +22,7 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
-app.post("/payments/webhook", stripeWebhook);
+app.post(["/payments/webhook", "/api/payments/webhook"], stripeWebhook);
 app.use(express.json());
 
 // Simple root and health check routes.
@@ -35,14 +35,14 @@ app.get("/health", (req, res) => {
 });
 
 // Feature routes.
-// Existing endpoints intentionally keep their current paths (no /api prefix).
-app.use("/admin", adminRouter);
-app.use("/ai", aiRouter);
-app.use("/batches", batchRouter);
-app.use("/operator", operatorRouter);
-app.use("/crops", cropRouter);
-app.use("/orders", orderRouter);
-app.use("/payments", paymentRouter);
+// Keep current clients compatible while exposing the assignment's /api routes.
+app.use(["/admin", "/api/admin"], adminRouter);
+app.use(["/ai", "/api/ai"], aiRouter);
+app.use(["/batches", "/api/batches"], batchRouter);
+app.use(["/operator", "/api/operator"], operatorRouter);
+app.use(["/crops", "/api/crops"], cropRouter);
+app.use(["/orders", "/api/orders"], orderRouter);
+app.use(["/payments", "/api/payments"], paymentRouter);
 
 // Unknown routes and central error handling.
 app.use(notFoundHandler);

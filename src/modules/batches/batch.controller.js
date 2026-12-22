@@ -3,7 +3,7 @@ import {
   deleteBatchById,
   getBatchesByOperator,
   getLatestAvailableBatches,
-  getOpenBatchById,
+  getBatchById,
   getOpenBatches,
   getOperatorBatchOrders,
   getOperatorStats,
@@ -30,7 +30,7 @@ export async function listLatestBatches(req, res) {
 }
 
 export async function getPublicBatch(req, res) {
-  res.json(await getOpenBatchById(req.params.id));
+  res.json(await getBatchById(req.params.id));
 }
 
 // GET /batches/my-batches
@@ -42,7 +42,7 @@ export async function listMyBatches(req, res) {
 }
 
 // PATCH /batches/:id
-// Any operator may edit only their own open batches (ownership checked in service).
+// Verified operators may edit only their own open batches.
 export async function editBatch(req, res) {
   const batch = await updateBatchById(req.user.id, req.params.id, req.body);
 
@@ -53,7 +53,7 @@ export async function editBatch(req, res) {
 }
 
 // PATCH /batches/:id/status
-// Any operator may change the status of their own batch following allowed transitions.
+// Verified operators may change the status of their own batch following allowed transitions.
 export async function editBatchStatus(req, res) {
   const batch = await updateBatchStatusById(
     req.user.id,
@@ -68,7 +68,7 @@ export async function editBatchStatus(req, res) {
 }
 
 // DELETE /batches/:id
-// Any operator may delete only their own batch when no stock has been sold.
+// Verified operators may delete only their own unsold batches without orders.
 export async function removeBatch(req, res) {
   await deleteBatchById(req.user.id, req.params.id);
 

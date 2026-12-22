@@ -30,20 +30,17 @@ router.get("/latest", listLatestBatches);
 router.get("/:id/orders", verifyToken, verifyOperatorRole, listBatchOrders);
 router.get("/:id", getPublicBatch);
 
-// Any operator account can change the status of a batch they own.
+// Only verified operators can change batches. Services also enforce ownership.
 router.patch(
   "/:id/status",
   verifyToken,
-  verifyOperatorRole,
+  verifyOperator,
   editBatchStatus,
 );
 
-// Any operator account can attempt to edit a batch; the service checks
-// ownership and that the batch status is open.
-router.patch("/:id", verifyToken, verifyOperatorRole, editBatch);
+router.patch("/:id", verifyToken, verifyOperator, editBatch);
 
-// Any operator account can delete their own unsold batch.
-router.delete("/:id", verifyToken, verifyOperatorRole, removeBatch);
+router.delete("/:id", verifyToken, verifyOperator, removeBatch);
 
 // Auth runs first (verifyToken), then the role and verification check
 // (verifyOperator) before the controller creates the batch.

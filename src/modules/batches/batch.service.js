@@ -826,7 +826,7 @@ export async function getOpenBatches(query) {
   return { batches, total, page, totalPages, perPage: BATCHES_PER_PAGE };
 }
 
-export async function getOpenBatchById(batchId) {
+export async function getBatchById(batchId) {
   if (!mongoose.isObjectIdOrHexString(batchId)) {
     throw new AppError(400, "Invalid batch id.");
   }
@@ -834,7 +834,7 @@ export async function getOpenBatchById(batchId) {
     throw new AppError(503, "Database is not connected yet.");
   }
 
-  const batch = await Batch.findOne({ _id: batchId, status: "open" })
+  const batch = await Batch.findById(batchId)
     .select(PUBLIC_BATCH_FIELDS)
     .lean();
   if (!batch) throw new AppError(404, "Batch not found.");

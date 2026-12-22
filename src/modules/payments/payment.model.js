@@ -16,6 +16,7 @@ const paymentSchema = new mongoose.Schema({
   cropName: { type: String, required: true },
   checkoutExpiresAt: { type: Number, required: true },
   refundStatus: String,
+  refundReason: String,
   refundId: String,
   refundAttemptedAt: Date,
   refundCheckedAt: Date,
