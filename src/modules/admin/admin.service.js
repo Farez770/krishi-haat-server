@@ -1,6 +1,9 @@
 import mongoose from "mongoose";
 import { isDatabaseConnected } from "../../config/database.js";
 import User from "../users/user.model.js";
+import Batch from "../batches/batch.model.js";
+import Order from "../orders/order.model.js";
+import Payment from "../payments/payment.model.js";
 import { AppError } from "../../utils/AppError.js";
 
 const USER_ROLES = ["user", "operator", "admin"];
@@ -110,4 +113,82 @@ export async function setUserVerificationById(id, isVerified) {
   const action = isVerified ? "verify" : "unverify";
   const operator = await updateOperatorVerification(id, isVerified, action);
   return toSafeUser(operator);
+}
+
+function statusFilter(status, allowed) {
+  if (!isDatabaseConnected()) throw new AppError(503, "Database is not connected yet.");
+  if (status === undefined || status === "") return {};
+  if (!allowed.includes(status)) {
+    throw new AppError(400, `Status must be one of: ${allowed.join(", ")}.`);
+  }
+  return { status };
+}
+
+async function getValidRevenue() {
+  const [result] = await Payment.aggregate([
+    { $match: { status: "VALID" } },
+    { $group: { _id: null, total: { $sum: "$amount" } } },
+  ]);
+  return result?.total ?? 0;
+}
+
+export async function getAdminStats() {
+  if (!isDatabaseConnected()) throw new AppError(503, "Database is not connected yet.");
+  const now = new Date();
+  const months = Array.from({ length: 6 }, (_, index) =>
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + index, 1)),
+  );
+  const [users, batches, revenue, orders] = await Promise.all([
+    User.aggregate([{ $group: {
+      _id: null,
+      totalUsers: { $sum: 1 },
+      totalOperators: { $sum: { $cond: [{ $eq: ["$role", "operator"] }, 1, 0] } },
+      pendingOperators: { $sum: { $cond: [
+        { $and: [{ $eq: ["$role", "operator"] }, { $ne: [{ $ifNull: ["$isVerified", false] }, true] }] },
+        1, 0,
+      ] } },
+    } }]),
+    Batch.aggregate([{ $count: "total" }]),
+    getValidRevenue(),
+    Order.aggregate([
+      { $match: { createdAt: { $gte: months[0], $lte: now } } },
+      { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$createdAt", timezone: "UTC" } }, count: { $sum: 1 } } },
+    ]),
+  ]);
+  const counts = new Map(orders.map((order) => [order._id, order.count]));
+  return {
+    totalUsers: users[0]?.totalUsers ?? 0,
+    totalOperators: users[0]?.totalOperators ?? 0,
+    pendingOperators: users[0]?.pendingOperators ?? 0,
+    totalBatches: batches[0]?.total ?? 0,
+    totalRevenue: revenue,
+    ordersByMonth: months.map((date) => {
+      const month = date.toISOString().slice(0, 7);
+      return { month, count: counts.get(month) ?? 0 };
+    }),
+  };
+}
+
+export async function getAdminBatches(status) {
+  const filter = statusFilter(status, ["open", "dispatched", "delivered", "cancelled"]);
+  return Batch.aggregate([
+    { $match: filter },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $project: {
+      title: 1, operatorName: 1, operatorEmail: 1, cropName: 1, harvestDate: 1,
+      totalKg: 1, status: 1, soldKg: { $subtract: ["$totalKg", "$availableKg"] },
+    } },
+  ]);
+}
+
+export async function getAdminPayments(status) {
+  const allowed = ["VALID", "FAILED", "CANCELLED"];
+  const filter = statusFilter(status, allowed);
+  const [payments, totalValidRevenue] = await Promise.all([
+    Payment.find(filter.status ? filter : { status: { $in: allowed } })
+      .select("tranId buyerEmail operatorEmail cropName amount currency cardType status createdAt")
+      .sort({ createdAt: -1, _id: -1 }).lean(),
+    getValidRevenue(),
+  ]);
+  return { payments, totalValidRevenue };
 }

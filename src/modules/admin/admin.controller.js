@@ -1,4 +1,18 @@
-import { getAllUsers, setUserVerificationById } from "./admin.service.js";
+import {
+  getAdminBatches, getAdminPayments, getAdminStats, getAllUsers, setUserVerificationById,
+} from "./admin.service.js";
+
+export async function adminStats(req, res) {
+  res.json(await getAdminStats());
+}
+
+export async function listBatches(req, res) {
+  res.json(await getAdminBatches(req.query.status));
+}
+
+export async function listPayments(req, res) {
+  res.json(await getAdminPayments(req.query.status));
+}
 
 // GET /admin/users?role=user|operator|admin
 // Express 5 forwards async errors to errorHandler automatically.
