@@ -48,6 +48,8 @@ const batchSchema = new mongoose.Schema(
         message: "Available kg cannot be greater than total kg.",
       },
     },
+    // Coordinates order creation with deletion without reserving stock.
+    orderRevision: { type: Number, select: false },
     pricePerKg: {
       type: Number,
       required: true,

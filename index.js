@@ -42,15 +42,17 @@ async function startServer() {
     return;
   }
 
-  // Create the crops unique index (idempotent) before accepting requests.
+  // Initialize feature indexes before accepting requests.
   try {
     const { ensureCropIndexes } = await import(
       "./src/modules/crops/crop.model.js"
     );
     await ensureCropIndexes();
+    const { ensureOrderIndexes } = await import("./src/modules/orders/order.model.js");
+    await ensureOrderIndexes();
   } catch (error) {
     console.error("Reason:", error?.name || "Unknown error");
-    stopStartup("the crops indexes could not be initialized.");
+    stopStartup("the feature indexes could not be initialized.");
 
     // The database is already connected here, so close it to let the process exit.
     const { default: mongoose } = await import("mongoose");

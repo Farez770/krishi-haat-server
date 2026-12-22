@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { isDatabaseConnected } from "../../config/database.js";
 import Crop, { CROP_CATEGORIES } from "../crops/crop.model.js";
+import Order from "../orders/order.model.js";
 import Batch from "./batch.model.js";
 import { AppError } from "../../utils/AppError.js";
 
@@ -114,7 +115,7 @@ function parseImage(value) {
   return image;
 }
 
-function parseDistrict(value) {
+export function parseDistrict(value) {
   const district = typeof value === "string" ? value.trim() : "";
   if (!DISTRICTS.includes(district)) {
     throw new AppError(400, "Please select a valid district.");
@@ -558,9 +559,11 @@ export async function deleteBatchById(userId, batchId) {
   const ownershipMessage = "You can only delete your own harvest batches.";
   const soldStockMessage =
     "This batch cannot be deleted because some stock has already been sold.";
+  const existingOrderMessage =
+    "This batch cannot be deleted because it has existing orders.";
 
   try {
-    const batch = await Batch.findById(batchId).lean();
+    const batch = await Batch.findById(batchId).select("+orderRevision").lean();
 
     if (!batch) {
       throw new AppError(404, "Batch not found.");
@@ -570,18 +573,20 @@ export async function deleteBatchById(userId, batchId) {
       throw new AppError(403, ownershipMessage);
     }
 
-    // Temporary sold-stock protection until the Orders module exists.
     if (batch.availableKg < batch.totalKg) {
       throw new AppError(409, soldStockMessage);
     }
+    if (await Order.exists({ batchId })) {
+      throw new AppError(409, existingOrderMessage);
+    }
 
-    // Conditional atomic delete: only succeeds if the batch still belongs to
-    // this operator and its stock values have not changed since the read.
+    // Creating an order changes the revision in the same transaction as its insert.
     const deleted = await Batch.findOneAndDelete({
       _id: batchId,
       operatorId: userId,
       totalKg: batch.totalKg,
       availableKg: batch.availableKg,
+      orderRevision: batch.orderRevision ?? { $exists: false },
     }).lean();
 
     if (!deleted) {
@@ -598,6 +603,9 @@ export async function deleteBatchById(userId, batchId) {
 
       if (fresh.availableKg < fresh.totalKg) {
         throw new AppError(409, soldStockMessage);
+      }
+      if (await Order.exists({ batchId })) {
+        throw new AppError(409, existingOrderMessage);
       }
 
       throw new AppError(409, "Batch changed while deleting. Please try again.");
