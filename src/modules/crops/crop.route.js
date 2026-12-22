@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMongoDB } from "../../config/database.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { verifyAdmin } from "../../middleware/verifyAdmin.js";
 import { verifyVerifiedOperatorOrAdmin } from "../../middleware/verifyVerifiedOperatorOrAdmin.js";
@@ -13,7 +14,7 @@ import {
 const router = Router();
 
 // Public: list active crops.
-router.get("/", listActiveCrops);
+router.get("/", requireMongoDB, listActiveCrops);
 
 // Admin only: create a crop and list every crop.
 router.post("/", verifyToken, verifyAdmin, addCrop);

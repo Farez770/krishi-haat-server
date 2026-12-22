@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireMongoDB } from "../../config/database.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import {
   verifyOperator,
@@ -25,10 +26,10 @@ operatorRouter.get("/stats", verifyToken, verifyOperatorRole, operatorStats);
 // Auth runs first (verifyToken), then the operator role check.
 router.get("/my-batches", verifyToken, verifyOperatorRole, listMyBatches);
 
-router.get("/", listPublicBatches);
-router.get("/latest", listLatestBatches);
+router.get("/", requireMongoDB, listPublicBatches);
+router.get("/latest", requireMongoDB, listLatestBatches);
 router.get("/:id/orders", verifyToken, verifyOperatorRole, listBatchOrders);
-router.get("/:id", getPublicBatch);
+router.get("/:id", requireMongoDB, getPublicBatch);
 
 // Only verified operators can change batches. Services also enforce ownership.
 router.patch(

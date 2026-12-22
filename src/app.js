@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { CLIENT_URL } from "./config/env.js";
-import { isDatabaseConnected } from "./config/database.js";
+import { connectToMongoDB } from "./config/database.js";
 import adminRouter from "./modules/admin/admin.route.js";
 import aiRouter from "./modules/ai/ai.route.js";
 import batchRouter, { operatorRouter } from "./modules/batches/batch.route.js";
@@ -30,8 +30,9 @@ app.get("/", (req, res) => {
   res.send("KrishiHaat API is running.");
 });
 
-app.get("/health", (req, res) => {
-  res.json({ status: "ok", database: isDatabaseConnected() });
+app.get("/health", async (req, res) => {
+  const database = await connectToMongoDB().then(() => true, () => false);
+  res.json({ status: "ok", database });
 });
 
 // Feature routes.

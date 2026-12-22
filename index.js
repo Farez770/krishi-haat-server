@@ -1,5 +1,4 @@
-// This file only validates configuration, connects to MongoDB and starts the
-// Express server. App setup (CORS, routes, middleware) lives in src/app.js.
+// Local Node.js entry. Vercel imports the Express app from src/app.js.
 
 function stopStartup(message) {
   console.error(`KrishiHaat API did not start: ${message}`);
@@ -38,25 +37,7 @@ async function startServer() {
   try {
     await connectToMongoDB();
   } catch {
-    stopStartup("the initial MongoDB connection failed.");
-    return;
-  }
-
-  // Initialize feature indexes before accepting requests.
-  try {
-    const { ensureCropIndexes } = await import(
-      "./src/modules/crops/crop.model.js"
-    );
-    await ensureCropIndexes();
-    const { ensureOrderIndexes } = await import("./src/modules/orders/order.model.js");
-    await ensureOrderIndexes();
-    const { ensurePaymentIndexes } = await import("./src/modules/payments/payment.model.js");
-    await ensurePaymentIndexes();
-  } catch (error) {
-    console.error("Reason:", error?.name || "Unknown error");
-    stopStartup("the feature indexes could not be initialized.");
-
-    // The database is already connected here, so close it to let the process exit.
+    stopStartup("MongoDB could not be initialized.");
     const { default: mongoose } = await import("mongoose");
     await mongoose.disconnect().catch(() => {});
     return;

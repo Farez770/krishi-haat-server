@@ -1,4 +1,5 @@
 import express, { Router } from "express";
+import { connectToMongoDB } from "../../config/database.js";
 import { CLIENT_URL } from "../../config/env.js";
 import { verifyToken } from "../../middleware/verifyToken.js";
 import { verifyUser } from "../../middleware/verifyUser.js";
@@ -23,12 +24,16 @@ export const stripeWebhook = [
       case "checkout.session.async_payment_succeeded":
       case "checkout.session.async_payment_failed":
       case "checkout.session.expired":
+        await connectToMongoDB();
         await reconcileCheckout(event.data.object.id, event.type);
         break;
       case "refund.created":
       case "refund.updated":
       case "refund.failed":
-        if (metadata?.source === "krishihaat") await reconcileRefund(event.data.object.id);
+        if (metadata?.source === "krishihaat") {
+          await connectToMongoDB();
+          await reconcileRefund(event.data.object.id);
+        }
         break;
     }
     res.json({ received: true });

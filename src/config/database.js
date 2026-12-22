@@ -1,31 +1,52 @@
 import mongoose from "mongoose";
 import { MONGODB_URL } from "./env.js";
+import { AppError } from "../utils/AppError.js";
 
 // The existing KrishiHaat database. Do not create a new database name here.
 const DATABASE_NAME = "krishi-haat-DB";
 
-// Connect Mongoose to the same database and reuse one shared connection.
-// A failed first connection throws, so the server never starts without a
-// working database. The error message never contains the connection string.
-export async function connectToMongoDB() {
-  if (!MONGODB_URL) {
-    throw new Error("MONGODB_URL is missing from the environment.");
-  }
+let initialization;
+let indexesReady = false;
 
-  try {
+async function initializeMongoDB() {
+  if (!isDatabaseConnected()) {
     await mongoose.connect(MONGODB_URL, {
       dbName: DATABASE_NAME,
-      // Do not let Mongoose create extra indexes on existing collections.
       autoIndex: false,
+      serverSelectionTimeoutMS: 10_000,
     });
-
     console.log("You successfully connected to MongoDB!");
-    return mongoose.connection.db;
-  } catch (error) {
-    // Only log the error type, never connection details or credentials.
-    console.error("MongoDB connection failed:", error.name);
-    throw new Error("Could not connect to MongoDB.");
   }
+
+  if (!indexesReady) {
+    const { ensureCropIndexes } = await import("../modules/crops/crop.model.js");
+    const { ensureOrderIndexes } = await import("../modules/orders/order.model.js");
+    const { ensurePaymentIndexes } = await import("../modules/payments/payment.model.js");
+    await ensureCropIndexes();
+    await ensureOrderIndexes();
+    await ensurePaymentIndexes();
+    indexesReady = true;
+  }
+
+  return mongoose.connection.db;
+}
+
+export async function connectToMongoDB() {
+  if (isDatabaseConnected() && indexesReady) return mongoose.connection.db;
+
+  // Concurrent cold requests share this initialization within the function instance.
+  initialization ??= initializeMongoDB()
+    .catch((error) => {
+      console.error("MongoDB initialization failed:", error.name);
+      throw new AppError(503, "Database is not connected yet.");
+    })
+    .finally(() => { initialization = undefined; });
+  return initialization;
+}
+
+export async function requireMongoDB(req, res, next) {
+  await connectToMongoDB();
+  next();
 }
 
 // readyState 1 means Mongoose is connected and ready to run queries.

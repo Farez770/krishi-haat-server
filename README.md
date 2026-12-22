@@ -12,7 +12,7 @@ The Express API behind KrishiHaat, a farm-to-table harvest pre-order platform. I
 
 ## Architecture
 
-`index.js` validates configuration, connects to MongoDB, and initializes indexes before listening. `src/app.js` registers CORS, API routes, and shared error handling. The Stripe webhook receives the raw body before JSON parsing.
+`index.js` validates configuration, connects to MongoDB, and initializes indexes before listening locally. `src/app.js` exports the Express app for Vercel and registers CORS, routes, and shared error handling. Database-backed requests await the same initialization on a cold invocation and reuse the connection on subsequent requests. The Stripe webhook receives the raw body before JSON parsing.
 
 Feature modules in `src/modules/` group routes, controllers, services, and models where applicable. The modules cover crops, batches, orders, payments, admin, AI, and users. Shared authentication and role middleware live in `src/middleware/`.
 
@@ -107,4 +107,6 @@ node index.js
 curl http://localhost:5000/health
 ```
 
-For deployment, set the public client and API origins and register the deployed `/api/payments/webhook` endpoint in Stripe test mode. Keep all server credentials out of Git.
+For Vercel, use the Express framework preset and the server repository root. Set the production `MONGODB_URL`, `CLIENT_URL`, and `BETTER_AUTH_URL` in the server project. The MongoDB user needs access to `krishi-haat-DB`, including permission to initialize the existing indexes. After deployment, check that `GET /health` returns `database: true`.
+
+For deployed payments, set the Stripe test key, webhook signing secret, and Express return origin. Register the deployed `/api/payments/webhook` endpoint in Stripe test mode. Keep all server credentials out of Git.

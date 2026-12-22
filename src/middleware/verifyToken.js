@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import mongoose from "mongoose";
 import { AUTH_URL } from "../config/env.js";
-import { isDatabaseConnected } from "../config/database.js";
+import { connectToMongoDB } from "../config/database.js";
 import User from "../modules/users/user.model.js";
 
 // Public keys from BetterAuth's JWKS endpoint.
@@ -48,12 +48,6 @@ export async function verifyToken(req, res, next) {
     });
   }
 
-  if (!isDatabaseConnected()) {
-    return res
-      .status(503)
-      .json({ message: "Database is not connected yet." });
-  }
-
   const userId = typeof payload.sub === "string" ? payload.sub : "";
 
   if (!mongoose.isValidObjectId(userId)) {
@@ -61,6 +55,7 @@ export async function verifyToken(req, res, next) {
   }
 
   try {
+    await connectToMongoDB();
     // lean() returns a plain object with the existing database fields.
     const user = await User.findById(userId).lean();
 
